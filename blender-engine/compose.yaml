@@ -1,0 +1,57 @@
+name: memora-blender-engine
+
+# Build the custom image once on this VPS, or configure BLENDER_ENGINE_IMAGE to a published GHCR image.
+# No FastAPI container; the image includes only Blender and the private RPC adapter.
+networks:
+  memora-network:
+    name: memora-network
+    external: true
+
+services:
+  blender-engine:
+    image: ${BLENDER_ENGINE_IMAGE:-memora/blender-engine:5.2-r1}
+    container_name: memora-blender-engine
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+
+    environment:
+      BLENDER_ENGINE_KEY: ${BLENDER_ENGINE_KEY:?set BLENDER_ENGINE_KEY}
+      BLENDER_THREADS: '2'
+      BLENDER_JOB_TIMEOUT: '240'
+      BLENDER_MAX_UPLOAD_MB: '30'
+
+    ports:
+      - '${TAILSCALE_IPV4:?set TAILSCALE_IPV4}:${BLENDER_HOST_PORT:-8100}:8100'
+
+    networks:
+      memora-network:
+        aliases:
+          - blender-engine
+
+    cpus: 2.0
+    mem_limit: 1536m
+    mem_reservation: 512m
+    pids_limit: 256
+
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+    healthcheck:
+      test: ['CMD', '/opt/venv/bin/python', '-c', 'import json,urllib.request; assert json.load(urllib.request.urlopen("http://127.0.0.1:8100/health",timeout=3))["status"]=="ok"']
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+
+    labels:
+      com.memora.stack: blender-engine
+      com.memora.managed: 'true'

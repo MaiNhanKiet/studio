@@ -1,0 +1,30 @@
+// Gắn đá tự do lên nhẫn cá heo: mặt, mõm, vây, đuôi, thân; gắn đôi hai mắt; đổi cỡ. Không gọi Meshy.
+const {chromium}=require('playwright-core'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const exe=['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe','C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'].find(fs.existsSync),dir=path.join(__dirname,'.ui-qa');
+(async()=>{const b=await chromium.launch({executablePath:exe,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']}),p=await b.newPage({viewport:{width:1440,height:1000}}),errors=[];p.setDefaultTimeout(20000);p.on('pageerror',e=>errors.push(e.message));await p.route('**/api/meshy**',r=>r.request().method()==='POST'?r.abort():r.continue());
+ try{
+  await p.goto('http://127.0.0.1:3100');await p.getByText('Meshy sẵn sàng').waitFor();await p.locator('input[type=file][accept=".glb"]').setInputFiles(path.join(__dirname,'fixtures','dolphin-ring.glb'));await p.getByText('1 mesh ·',{exact:false}).waitFor();
+  const B=n=>p.getByRole('button',{name:n,exact:true}),note=p.locator('.studio-stage [role=status]').last(),v=p.locator('.studio-viewport'),cv=p.locator('.studio-viewport canvas');
+  await B('Vàng').click();await B('Mặt nhẫn').click();await B('Gắn đá').click();await B('Ruby').click();await p.getByRole('slider',{name:'Đường kính đá'}).fill('1');await p.getByRole('switch',{name:'Gắn đôi hai bên'}).click();
+  await v.evaluate(e=>scrollTo(0,e.getBoundingClientRect().top+scrollY-90));await p.waitForTimeout(900);const x=await cv.boundingBox(),click=async(a,c)=>{await p.mouse.move(x.x+a,x.y+c);await p.waitForTimeout(150);await p.mouse.down();await p.mouse.up();await p.waitForTimeout(250);return note.innerText();};
+  let t=await click(375,143);console.log('mắt:',t);assert.match(t,/Đã gắn đôi Ruby 1 mm/);
+  await p.getByRole('switch',{name:'Gắn đôi hai bên'}).click();await B('Sapphire').click();
+  for(const [n,a,c] of [['má',395,172],['trán',385,112],['mõm',350,188],['vây',447,146],['vây lưng',515,85],['thân',540,140],['đuôi',331,262],['thân dưới',330,330]]){t=await click(a,c);console.log(n+':',t);assert.match(t,/Đã gắn Sapphire/,n);}
+  await p.mouse.move(5,5);await p.getByText('10/40 viên',{exact:false}).waitFor();await p.waitForTimeout(300);await v.screenshot({path:path.join(dir,'27-free-stones.png')});
+  const w=p.waitForEvent('download');await p.getByRole('tab',{name:'Scene',exact:true}).click();await B('Metadata').click();const m=JSON.parse(fs.readFileSync(await (await w).path()));assert.equal(m.placements.length,10);assert.ok(m.placements.every(q=>Array.isArray(q.warnings)));
+  const meta=async()=>{await p.getByRole('tab',{name:'Scene',exact:true}).click();const w=p.waitForEvent('download');await B('Metadata').click();return JSON.parse(fs.readFileSync(await (await w).path()));};
+  // Hoàn tác: xóa 1 viên (nút), xóa hết (Ctrl+Z), kéo cỡ chỉ là 1 bước, và không ăn vào ô nhập chữ
+  const same=async(n)=>assert.deepEqual((await meta()).placements,m.placements,n),left=()=>p.locator('button[aria-label="Hoàn tác"]').innerText();const steps=await left();
+  await p.getByRole('button',{name:/^Xóa GEM_SLOT_03/}).click();await p.getByText(/Đã xóa GEM_SLOT_03\. Bấm Hoàn tác/).waitFor();assert.equal((await meta()).placements.length,9);await B('Hoàn tác').click();await p.getByText(/^Đã hoàn tác/).waitFor();await same('hoàn tác xóa một viên');
+  await B('Xóa dấu/đá').click();await p.getByText(/Đã xóa 10 viên/).waitFor();assert.equal((await meta()).placements.length,0);await p.keyboard.press('Control+z');await p.getByText(/^Đã hoàn tác/).waitFor();await same('Ctrl+Z sau khi xóa hết');
+  await p.getByRole('button',{name:/^Chọn GEM_SLOT_01/}).click();const sl=p.getByRole('slider',{name:'Đường kính đá'});for(const z of ['1.1','1.2','1.3'])await sl.fill(z);assert.deepEqual((await meta()).placements.slice(0,2).map(q=>q.diameterMm),[1.3,1.3]);await B('Hoàn tác').click();await p.waitForTimeout(500);await same('hoàn tác đổi cỡ cả đôi');assert.equal(await left(),steps);
+  // Tải lại ngay: đá còn nguyên
+  await p.reload();await p.getByText('Đã khôi phục 10 viên đá và dấu khắc.').waitFor();assert.deepEqual((await meta()).placements,m.placements);await p.waitForTimeout(500);await v.evaluate(e=>scrollTo(0,e.getBoundingClientRect().top+scrollY-90));await B('Mặt nhẫn').click();await p.waitForTimeout(500);await v.screenshot({path:path.join(dir,'28-restored.png')});
+  // Lấp lõm rồi tải lại: mở bản đã lấp, đá vẫn đủ; mở bản gốc thì vẫn còn đá của bản gốc
+  await v.evaluate(e=>scrollTo(0,e.getBoundingClientRect().top+scrollY-90));await B('Lấp lõm').first().click();await p.waitForTimeout(500);Object.assign(x,await cv.boundingBox());await p.mouse.move(x.x+60,x.y+460);await p.mouse.down();await p.mouse.move(x.x+60,x.y+340,{steps:6});await p.mouse.up();await p.waitForTimeout(4000);let filled=false;for(const y of [245,235,255,225]){await p.mouse.click(x.x+500,x.y+y);await p.waitForTimeout(1500);if(/Đã lấp/.test(await note.innerText())){filled=true;break;}}assert.ok(filled,await note.innerText());
+  await p.getByText(/Đã lưu bản lấp lõm/).waitFor();await p.reload();await p.getByText('Đã khôi phục 10 viên đá và dấu khắc.').waitFor();await p.getByText('dolphin-ring-lap-lom.glb').first().waitFor();assert.deepEqual((await meta()).placements.map(q=>q.positionMm),m.placements.map(q=>q.positionMm));
+  // Xóa hết thì tải lại cũng không hiện lại
+  await B('Xóa dấu/đá').click();await p.waitForTimeout(400);await p.reload();await p.getByText('1 mesh ·',{exact:false}).waitFor();await p.waitForTimeout(800);assert.equal((await meta()).placements.length,0);
+  await p.getByRole('tab',{name:/03\. Dựng GLB/}).click();await p.getByText('GLB đã lưu (2)').waitFor();await B('Mở').nth(1).click();await p.getByText('Đã khôi phục 10 viên đá và dấu khắc.').waitFor();
+  assert.deepEqual(errors,[]);console.log('FREE STONES PASS');
+ }catch(e){console.error('FREE STONES FAIL',e.message,errors);await p.screenshot({path:path.join(dir,'free-failure.png')});process.exitCode=1;}finally{await b.close();}})();

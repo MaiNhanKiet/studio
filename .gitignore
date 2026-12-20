@@ -1,0 +1,9 @@
+node_modules/
+.next/
+.env*
+!.env.example
+*.log
+.blender-jobs/
+
+.ui-qa/
+_archive/
