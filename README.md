@@ -17,7 +17,7 @@ Generated models are downloaded through a local server route using the authentic
 Local preview changes are not production CAD and are not saved to the original GLB.
 
 ## Studio flow
-1. Concept: pick style, metal, finish, stones and sizes (components/ring-brief.js builds the prompt). Every attempt is saved in this browser (IndexedDB), with its request.
+1. Concept: optionally describe the shape in the AI chat first ("Mô tả hình dáng bằng AI", components/shape-chat.js). It calls LightRAG `POST /v1/ring-design/analyze` through /api/ring-design: Claude asks what is missing with suggested options, warns once when you mention size, material, stones or text, and when READY "Dùng mô tả này" puts the English shape description into "Tự mô tả". Needs LightRAG running (default http://127.0.0.1:8020, see .env.example). Then pick metal, finish, stones and sizes (components/ring-brief.js builds the prompt). Every attempt is saved in this browser (IndexedDB), with its request.
 2. Views: create front/side/back views from one saved image. "Bỏ đá khỏi các góc" removes stones so the GLB is a bare blank.
 3. GLB: built from 2-4 approved views; GLBs are saved in this browser too.
 4. Editor: scale comes from the finger-hole diameter. Stones snap to balanced positions nearby. Click to add, drag to move.

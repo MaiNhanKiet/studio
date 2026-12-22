@@ -8,6 +8,7 @@ export const putImage=x=>run('images','readwrite',o=>o.put(x));
 export const putViews=x=>run('views','readwrite',o=>o.put(x));
 export const putModel=x=>run('models','readwrite',o=>o.put(x));
 export const putDesign=x=>run('designs','readwrite',o=>o.put(x));
+export const dropImage=id=>run('images','readwrite',o=>o.delete(id));
 export const dropModel=async id=>{await run('models','readwrite',o=>o.delete(id));await run('designs','readwrite',o=>o.delete(id));};
 export async function dropConcept(id,viewIds=[]){await run('images','readwrite',o=>{for(const x of [id,...viewIds])o.delete(x);});await run('views','readwrite',o=>o.delete(id));}
 export function blobToData(blob){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(Error('Không đọc được ảnh đã lưu.'));r.readAsDataURL(blob);});}

@@ -5,10 +5,10 @@ import {Gem, Sparkles, KeyRound, Wallet, ImagePlus, Box, Layers, History, Upload
 import {Button,Pill,Field,Toggle,Meter,Disclosure,Modal,Notice,Busy,Tabs,cn} from './studio-ui';
 import {Images,RotateCw} from 'lucide-react';
 import {Trash2,ShieldCheck,Save} from 'lucide-react';
-import MultiViewPanel,{ANGLES,EMPTY_VIEWS,SelectedViews,stripOn,usableView} from './multiview-panel';
+import MultiViewPanel,{ANGLES,EMPTY_VIEWS,NOTE_MAX,SelectedViews,stripOn,usableView} from './multiview-panel';
 import BriefPanel from './brief-panel';
 import {DEFAULT_BRIEF,cleanBrief,buildPrompt,briefReady,briefSummary,hasStones} from './ring-brief';
-import {loadStudio,putImage,putViews,putModel,putDesign,dropModel,dropConcept,blobToData} from './studio-store';
+import {loadStudio,putImage,putViews,putModel,putDesign,dropModel,dropConcept,dropImage,blobToData} from './studio-store';
 const RingStudio=dynamic(()=>import('./ring-studio'),{ssr:false,loading:()=> <div className="panel h-[440px] grid place-items-center text-sm text-stone-500">Đang mở 3D Studio…</div>});
 const imageModels=[['nano-banana-2-lite','Nano Banana 2 Lite',3],['nano-banana','Nano Banana',3],['nano-banana-2-1','Nano Banana 2.1',4],['nano-banana-2','Nano Banana 2',6],['nano-banana-pro','Nano Banana Pro',9],['gpt-image-2','GPT Image 2',9]];
 const modelOptions=[['meshy-t2','Meshy T2 · Separate parts',5],['meshy-t2.5','Meshy T2.5 · Detail',5],['meshy-t3-preview','Meshy T3 Preview · Triangle',10],['meshy-6-lite','Meshy 6 Lite · Standard',5],['meshy-6','Meshy 6 · Standard',20],['meshy-7.1','Meshy 7.1 · Standard',20],['meshy-7.5','Meshy 7.5 · Standard',20]];
@@ -27,6 +27,7 @@ export default function DesignStudio(){
  const [step,setStep]=useState('concept'),[editorVisited,setEditorVisited]=useState(false),[settingsOpen,setSettingsOpen]=useState(false),[historyOpen,setHistoryOpen]=useState(false),[confirmInfo,setConfirmInfo]=useState(null);
  const confirmRef=useRef(null),imageInput=useRef(null),glbInput=useRef(null),conceptCanvas=useRef(null),modelCanvas=useRef(null),lastStep=useRef('concept');
  const [key,setKey]=useState(''),[showKey,setShowKey]=useState(false),[configured,setConfigured]=useState(false),[checking,setChecking]=useState(false),[balance,setBalance]=useState(null);
+ const [viewRetry,setViewRetry]=useState(null);// lần tạo góc nhìn bị lỗi: {kind,angle,sourceId,prompt,error}
  const [brief,setBrief]=useState(DEFAULT_BRIEF),[models,setModels]=useState([]),[modelBrief,setModelBrief]=useState(null),[ready,setReady]=useState(false),[meshCheck,setMeshCheck]=useState(null),[imageModel,setImageModel]=useState('nano-banana-2-lite'),[model,setModel]=useState('meshy-t2'),[polycount,setPolycount]=useState(10000),[texture,setTexture]=useState(false);
  const [pendingKind,setPendingKind]=useState(null),[viewSets,setViewSets]=useState({}),[reconstruction,setReconstruction]=useState('multi'),[multiModel,setMultiModel]=useState('meshy-7.5'),[multiPoly,setMultiPoly]=useState(30000),[remesh,setRemesh]=useState(true),[editPrompt,setEditPrompt]=useState('Refine this ring into a clean jewelry product render. Preserve the exact shape, proportions, material and ornamentation.');
  const [concepts,setConcepts]=useState([]),[selected,setSelected]=useState(''),[task,setTask]=useState(null),[history,setHistory]=useState([]),[creating,setCreating]=useState(false),[fetching,setFetching]=useState(false),[error,setError]=useState(''),[status,setStatus]=useState('');
@@ -138,7 +139,7 @@ export default function DesignStudio(){
    setMeshCheck(j.report.after);
   }catch(e){if(token===seq.current){setMeshCheck(null);setError('Blender: '+e.message);}}finally{setFetching(false);}
  }
- async function onTask(t){setTask(t);if(!terminal.has(t.status))setPendingKind(taskStage(t));remember({id:t.id,type:t.type,kind:t.kind,uiContext:t.uiContext,model:t.input?.ai_model,status:t.status,credits:t.consumed_credits,updated:Date.now()});if(t.status==='SUCCEEDED'){await loadResult(t);api('?action=balance').then(setBalance).catch(()=>{});}else if(terminal.has(t.status)){setPendingKind(null);setError(t.task_error?.message||t.task_error?.code||'Task kết thúc: '+t.status);}}
+ async function onTask(t){setTask(t);if(!terminal.has(t.status))setPendingKind(taskStage(t));remember({id:t.id,type:t.type,kind:t.kind,uiContext:t.uiContext,model:t.input?.ai_model,status:t.status,credits:t.consumed_credits,updated:Date.now()});if(t.status==='SUCCEEDED'){await loadResult(t);api('?action=balance').then(setBalance).catch(()=>{});}else if(terminal.has(t.status)){setPendingKind(null);const msg=t.task_error?.message||t.task_error?.code||'Task kết thúc: '+t.status;setError(msg);if(isViews(t)&&t.uiContext?.sourceId)setViewRetry({kind:t.kind==='angle'?'angle':'views',angle:t.uiContext.angle||'',sourceId:t.uiContext.sourceId,prompt:t.uiContext.prompt||'',error:msg});}}
  useEffect(()=>{
    if(!task?.id||terminal.has(task.status))return;let cancelled=false,timer;
    const poll=async()=>{try{const data=await api('?action=task&id='+encodeURIComponent(task.id));const t={...data,kind:data.kind||task.kind,uiContext:task.uiContext};if(cancelled)return;if(terminal.has(t.status)){await onTask(t);return;}setTask(t);setError('');}catch(e){if(!cancelled)setError(e.message);}if(!cancelled)timer=setTimeout(poll,4500);};
@@ -151,7 +152,7 @@ export default function DesignStudio(){
   busyRef.current=true;
   if(!await askConfirm(label,cost)){busyRef.current=false;return;}
   setTask(null);setPendingKind(['concept','reimage'].includes(payload.kind)?'concept':['views','angle'].includes(payload.kind)?'views':payload.kind==='split'?'edit':'model');setCreating(true);setError('');setStatus('');
-  try{const d=await api('',{method:'POST',body:JSON.stringify(payload)});const id=d.id||d.result;if(typeof id!=='string')throw new Error('Meshy không trả task ID.');const t={...d,id,status:d.status||'PENDING',kind:payload.kind,uiContext};if(d.reused)setStatus('Dùng lại task đã tạo, không gửi yêu cầu tạo mới.');remember({id,type:t.type||payload.kind,model:payload.model,kind:payload.kind,uiContext,status:t.status,created:Date.now(),label});await onTask(t);}catch(e){setPendingKind(null);setError(e.message);}finally{setCreating(false);busyRef.current=false;}
+  try{const d=await api('',{method:'POST',body:JSON.stringify(payload)});const id=d.id||d.result;if(typeof id!=='string')throw new Error('Meshy không trả task ID.');const t={...d,id,status:d.status||'PENDING',kind:payload.kind,uiContext};if(d.reused)setStatus('Dùng lại task đã tạo, không gửi yêu cầu tạo mới.');remember({id,type:t.type||payload.kind,model:payload.model,kind:payload.kind,uiContext,status:t.status,created:Date.now(),label});await onTask(t);}catch(e){setPendingKind(null);setError(e.message);if(['views','angle'].includes(payload.kind)&&uiContext?.sourceId)setViewRetry({kind:payload.kind,angle:uiContext.angle||'',sourceId:uiContext.sourceId,prompt:payload.prompt||'',error:e.message});}finally{setCreating(false);busyRef.current=false;}
  }
  function generateConcept(){
   if(!briefReady(brief)){setError('Mô tả mẫu nhẫn trước.');return;}
@@ -162,19 +163,33 @@ export default function DesignStudio(){
    const instructions='Create one standalone product image of this exact ring. Preserve all geometry, finger opening, stone count, proportions and motifs unless the requested edit explicitly changes them. No hands, no props, no collage. Requested edit: '+editPrompt.trim();
    create({kind:'reimage',model:imageModel,reference:await refFor(chosen),prompt:instructions.slice(0,800),requestId:crypto.randomUUID()},editCost,'Tạo lại ảnh từ concept đã chọn',{brief:chosen.brief||null});
  }
- async function generateViews(kind,angle,fresh=false){
-   if(!chosen)return;
+ // Prompt mặc định cho bộ góc tự động ('views') hoặc một góc ('angle'); '' nếu góc không hợp lệ.
+ function viewsPrompt(kind,angle){
    const camera=ANGLES.find(a=>a[0]===angle)?.[2];
-   if(kind==='angle'&&!camera)return;
+   if(!chosen||kind==='angle'&&!camera)return '';
    const strip=stripOn(viewSet,chosen),instructions=(kind==='views'?'Generate consistent separate front, side and back views of the identical ring, in that order. ':'Produce exactly one image: '+camera+'. ')+'Use the reference as the SAME physical ring, not a redesign. Preserve exact band silhouette, finger hole, proportions, thickness, metal and motifs. '
     +(strip?'REMOVE every gemstone, prong and stone setting, and close those spots with smooth continuous metal, so the ring is a bare metal blank. ':'Preserve number, size and location of gemstones and prongs. ')+'Change only camera orientation. Show the entire ring, centered, isolated, uniform neutral lighting, no hands, no text, no props.';
-   create({kind,model:imageModel,reference:await refFor(chosen),prompt:instructions.slice(0,800),...(fresh?{requestId:crypto.randomUUID()}: {})},editCost,kind==='views'?'Tạo bộ góc nhìn tự động':(fresh?'Tạo lại góc ':'Tạo góc ')+(ANGLES.find(a=>a[0]===angle)?.[1]||''),{sourceId:chosen.id,angle:kind==='angle'?angle:'',stripped:strip,brief:chosen.brief||null});
+   return instructions.slice(0,800);
+ }
+ // custom: prompt người dùng sửa sau khi tạo góc nhìn bị lỗi. Prompt đã gửi được giữ trong uiContext để tạo lại khi lỗi.
+ // note: ghi chú của người dùng (≤ NOTE_MAX ký tự), nối sau prompt chuẩn để sửa các góc bị sai mà vẫn giữ luật chuẩn.
+ async function generateViews(kind,angle,fresh=false,custom='',note=''){
+   if(!chosen)return;
+   const base=viewsPrompt(kind,angle);if(!base)return;
+   const extra=note.trim().slice(0,NOTE_MAX),strip=stripOn(viewSet,chosen),prompt=(custom.trim()||(extra?base+' Designer notes, follow them exactly: '+extra:base)).slice(0,800);setViewRetry(null);
+   create({kind,model:imageModel,reference:await refFor(chosen),prompt,...(fresh||custom||extra?{requestId:crypto.randomUUID()}: {})},editCost,(custom?'Tạo lại với prompt đã sửa: ':extra?'Kèm ghi chú: ':'')+(kind==='views'?'Tạo bộ góc nhìn tự động':(fresh?'Tạo lại góc ':'Tạo góc ')+(ANGLES.find(a=>a[0]===angle)?.[1]||'')),{sourceId:chosen.id,angle:kind==='angle'?angle:'',stripped:strip,brief:chosen.brief||null,prompt,note:extra});
  }
  async function readImage(f){
    if(!['image/png','image/jpeg','image/webp'].includes(f.type)||f.size>20*1024*1024)throw Error('Ảnh phải là PNG/JPG/WebP ≤ 20 MB.');
    const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(Error('Không đọc được ảnh.'));reader.readAsDataURL(f);});
    const image=new Image();image.src=data;await image.decode();if(image.naturalWidth<32||image.naturalHeight<32)throw Error('Ảnh phải có chiều rộng và cao ít nhất 32 px.');
    return {id:'local-'+crypto.randomUUID(),type:'local',url:data,data,blob:f,created:Date.now(),label:f.name};
+ }
+  // Xóa một ảnh góc nhìn không dùng (không xóa ảnh gốc): bỏ khỏi danh sách chọn, mặt trước, nhãn góc và IndexedDB.
+ function deleteView(id){
+   if(!chosen||id===chosen.id)return;const sourceId=chosen.id,x=viewSet.items.find(v=>v.id===id);if(!x)return;
+   patchViews(sourceId,old=>{const labels={...old.labels};delete labels[id];return {...old,items:old.items.filter(v=>v.id!==id),approved:old.approved.filter(v=>v!==id),front:old.front===id?'':old.front,labels};});
+   dropImage(id).catch(saveFail);revoke(x.url);setStatus('Đã xóa 1 ảnh góc nhìn.');
  }
  async function uploadViews(files){
    if(busy||!chosen)return;const sourceId=chosen.id;setFetching(true);setError('');
@@ -249,7 +264,7 @@ export default function DesignStudio(){
  {chosen&&<Disclosure title={<><RotateCw size={16}/>Tạo lại từ ảnh đã chọn</>}><Field label="Yêu cầu chỉnh sửa ảnh" hint="Ảnh mới được lưu thành phiên bản riêng."><textarea className="field min-h-20" value={editPrompt} maxLength={480} disabled={busy} onChange={e=>setEditPrompt(e.target.value)}/></Field><Button className="w-full" disabled={busy||!editPrompt.trim()} onClick={regenerateConcept}><RotateCw size={15}/>Tạo lại ảnh · {editCost} credits</Button></Disclosure>}
  <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4"><p className="su-help max-w-[290px]">Tạo thêm góc nhìn để cung cấp nhiều thông tin hơn cho AI dựng 3D.</p><div className="flex flex-wrap gap-2"><Button disabled={!chosen||busy} onClick={goSingle}>Dựng từ 1 ảnh</Button><Button variant="primary" disabled={!chosen||busy} onClick={()=>setStep('views')}><Images size={16}/>Tạo nhiều góc nhìn<ArrowRight size={16}/></Button></div></div></section></div>
  </Tabs.Content>
- <Tabs.Content value="views" className="mt-5"><MultiViewPanel key={chosen?.id||'none'} source={chosen} set={viewSet} patch={fn=>patchViews(chosen?.id,fn)} busy={busy} progress={viewsBusy?<GenerationPreview kind="views" task={task} creating={creating} fetching={fetching}/>:null} imageModel={imageModel} imageModels={imageModels} onImageModel={setImageModel} cost={editCost} onGenerate={generateViews} onUpload={uploadViews} onNext={goMulti} onSingle={goSingle} onBack={()=>setStep('concept')}/></Tabs.Content>
+ <Tabs.Content value="views" className="mt-5"><MultiViewPanel key={chosen?.id||'none'} source={chosen} set={viewSet} patch={fn=>patchViews(chosen?.id,fn)} busy={busy} progress={viewsBusy?<GenerationPreview kind="views" task={task} creating={creating} fetching={fetching}/>:null} imageModel={imageModel} imageModels={imageModels} onImageModel={setImageModel} cost={editCost} onGenerate={generateViews} retry={viewRetry&&viewRetry.sourceId===chosen?.id?viewRetry:null} defaultPrompt={viewRetry?viewsPrompt(viewRetry.kind,viewRetry.angle):''} onRetry={p=>viewRetry&&generateViews(viewRetry.kind,viewRetry.angle,true,p)} onDismissRetry={()=>setViewRetry(null)} onDelete={deleteView} onUpload={uploadViews} onNext={goMulti} onSingle={goSingle} onBack={()=>setStep('concept')}/></Tabs.Content>
  <Tabs.Content value="model" className="mt-5"><div className="studio-workspace"><section className="studio-control"><div><Pill tone="success"><Box size={13}/>Bước 3 / 4</Pill><h2 className="mt-3 text-xl font-bold">Chuyển ảnh thành GLB</h2><p className="mt-1 muted">{multi?'Dùng bộ ảnh đã duyệt để dựng cùng một mô hình.':'Dựng mô hình trực tiếp từ concept đã chọn.'}</p></div>
  <div className="grid grid-cols-2 gap-2"><button type="button" className="studio-choice text-xs font-semibold" aria-pressed={!multi} disabled={busy} onClick={()=>setReconstruction('single')}>Một ảnh</button><button type="button" className="studio-choice text-xs font-semibold" aria-pressed={multi} disabled={busy} onClick={()=>setReconstruction('multi')}>Nhiều góc</button></div>
  {multi&&!multiReady&&<div className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">Chưa có bộ ảnh được duyệt. <button type="button" className="underline font-semibold" onClick={()=>setStep('views')}>Chọn góc nhìn</button></div>}

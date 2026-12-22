@@ -38,8 +38,12 @@ function buildSlot(id,spec,pose,mm,metal){
  const stone=new THREE.Mesh(facetGeometry(spec.cut,r),new THREE.MeshPhysicalMaterial({color:stoneOf(spec.stone).color,roughness:.06,metalness:.05,clearcoat:1,flatShading:true,side:THREE.DoubleSide}));stone.name='GEMSTONE_'+n;
  g.add(setting,stone);g.position.copy(pose.position);g.quaternion.copy(pose.quaternion);return g;
 }
+// Chữ khắc chìm (xem trước độ lõm): mép trên đổ bóng, mép dưới bắt sáng, lòng chữ tối trong suốt một phần nên hợp mọi màu kim loại.
 function textTexture(text){
- const c=document.createElement('canvas');c.width=1024;c.height=256;const ctx=c.getContext('2d');ctx.clearRect(0,0,1024,256);ctx.font='bold 100px Arial';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#292a2c';ctx.fillText(text,512,128,970);
+ const c=document.createElement('canvas');c.width=1024;c.height=256;const ctx=c.getContext('2d');ctx.clearRect(0,0,1024,256);ctx.font='bold 100px Arial';ctx.textAlign='center';ctx.textBaseline='middle';
+ ctx.fillStyle='rgba(255,250,235,.75)';ctx.fillText(text,515,132,970);
+ ctx.fillStyle='rgba(0,0,0,.85)';ctx.fillText(text,509,124,970);
+ ctx.fillStyle='rgba(38,30,22,.78)';ctx.fillText(text,512,128,970);
  const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;return t;
 }
 async function imageTexture(src){
@@ -122,6 +126,16 @@ export default function RingStudio({url,sourceId,brief,onOpenBlender,blenderBusy
  undoKey.current=undoDesign;
  useEffect(()=>{const f=e=>{if(!(e.ctrlKey||e.metaKey)||e.shiftKey||e.key.toLowerCase()!=='z'||/^(TEXTAREA|SELECT)$/.test(e.target.tagName)||e.target.tagName==='INPUT'&&e.target.type!=='range'||!host.current?.offsetParent)return;e.preventDefault();undoKey.current();};window.addEventListener('keydown',f);return()=>window.removeEventListener('keydown',f);},[]);
  function dropGhost(s){if(s?.ghost){s.scene.remove(s.ghost);dispose(s.ghost);s.ghost=null;s.ghostKey='';}}
+ // Bản xem trước dấu khắc: decal mờ chiếu đúng như lúc đặt (đỏ nếu không đặt được). Ảnh dấu dùng chung, không dispose ở đây.
+ function dropMarkGhost(s){if(s?.markGhost){s.scene.remove(s.markGhost);s.markGhost.geometry.dispose();s.markGhost.material.dispose();s.markGhost=null;s.markGhostKey='';}}
+ function showMarkGhost(s,map,p){
+  // p.geo (decal dựng thử trong markPlan) được bản xem trước giữ luôn; không dùng thì giải phóng.
+  const key=[...p.at.point.toArray().map(x=>x.toFixed(5)),p.w.toFixed(5),p.h.toFixed(5),p.ok,map.uuid].join();if(s.markGhost&&s.markGhostKey===key){p.geo?.dispose();return;}
+  dropMarkGhost(s);const mesh=p.at.mesh?.isMesh?p.at.mesh:s.body.children[0];
+  const geo=p.geo||new DecalGeometry(mesh,p.at.point,new THREE.Euler().setFromRotationMatrix(p.basis),new THREE.Vector3(p.w,p.h,p.depth));if(!geo.attributes.position?.count){geo.dispose();return;}
+  const g=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({map,color:p.ok?0xffffff:0xff3b3b,transparent:true,opacity:p.ok?.8:.65,alphaTest:.025,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-6}));
+  g.name='engraving_preview';g.renderOrder=2;s.markGhost=g;s.markGhostKey=key;s.scene.add(g);
+ }
  function showGhost(s,specNow,e){
   if(!e?.position){dropGhost(s);return;}
   const key=[specNow.cut,specNow.size,specNow.setting,e.ok,!!e.warn?.length,scaleMm().toFixed(5)].join();
@@ -153,21 +167,139 @@ export default function RingStudio({url,sourceId,brief,onOpenBlender,blenderBusy
   const bodyHit=e=>rayAt(e).intersectObjects(body.children.filter(x=>x.visible),false)[0];
   const stoneOver=(ray,hit)=>{const gems=additions.children.filter(x=>x.visible&&x.userData.pose);if(!gems.length)return null;const x=ray.intersectObjects(gems,true)[0];return x&&(!hit||x.distance<=hit.distance+.01)?sceneRoot(x.object,s):null;};
   const stoneHit=e=>{const ray=rayAt(e);return stoneOver(ray,ray.intersectObjects(body.children.filter(x=>x.visible),false)[0]);};
+  // Vị trí, khung và kiểm tra va chạm của một dấu khắc tại điểm trỏ. Dùng chung cho bản xem trước và lúc đặt thật,
+  // nên bản xem trước luôn khớp với kết quả. aspect = cao/rộng của ảnh dấu.
+  // opt.w: chiều rộng cố định (khi kéo một dấu đã khắc); opt.self: dấu đang kéo, bỏ qua khi kiểm tra trùng.
+  // Trục dọc (theo bề rộng bản) luôn bị giới hạn trong vùng an toàn ±(35% bản − nửa chiều cao dấu) quanh giữa bản, nên dấu
+  // không bao giờ lệch ra mép. "Tự hút": về giữa bản khi gần giữa, thẳng cột và sát trên/dưới một dòng có sẵn khi gần nó.
+  const markPlan=(hit,v,aspect,opt={})=>{
+   const {surface,n}=getSurface(hit,v.axis,s.center),scale=scaleMm();
+   if(v.engraveZone!==surface)return {ok:false,reason:'Vùng được chọn là '+surface+'. Hãy chọn đúng mặt hoặc chỉnh trục lỗ nhẫn.'};
+   const w=opt.w||Math.max(1,Math.min(12,Number(v.engraveWidth)||5))/scale,h=w*aspect;
+   let at={point:hit.point,normal:n,mesh:hit.object,wall:0},label='',noRoom=false;const q=s.surface.polar(hit.point);
+   // Khung chiếu (basis), độ sâu và decal dựng thử tại một điểm; spill = có đỉnh lệch khỏi mặt khắc quá 0,4 mm (tràn mép).
+   let fit=null;const frameAt=a=>{
+    const N=a.normal,up=axisVector(v.axis);if(Math.abs(up.dot(N))>.96)up.set(0,1,0);if(Math.abs(up.dot(N))>.96)up.set(1,0,0);
+    const right=up.clone().cross(N).normalize(),y=N.clone().cross(right).normalize(),basis=new THREE.Matrix4().makeBasis(right,y,N),inverse=basis.clone().setPosition(a.point).invert();
+    const rho=s.surface.polar(a.point).rho,bend=w*w/(4*Math.max(rho,.1))+.03,depth=Math.max(.035,a.wall?Math.min(bend,a.wall*1.4):bend);
+    const mesh=a.mesh?.isMesh?a.mesh:body.children[0],geo=new DecalGeometry(mesh,a.point,new THREE.Euler().setFromRotationMatrix(basis),new THREE.Vector3(w,h,depth)),pos=geo.attributes.position;
+    let spill=!pos?.count;if(!spill&&surface!=='SIDE'){const lim=.4/scale,pt=new THREE.Vector3();for(let i=0;i<pos.count;i++){const d=s.surface.polar(pt.fromBufferAttribute(pos,i)).rho-rho;if(surface==='INNER'?d>lim:d<-lim){spill=true;break;}}}
+    return {at:a,N,right,basis,inverse,depth,geo,spill};
+   };
+   if(surface!=='SIDE'){
+    const top=Math.abs(q.theta)*q.rho*scale<2,under=(Math.PI-Math.abs(q.theta))*q.rho*scale<2;const snap=v.snap&&!opt.keep;let theta=snap?(top?0:under?Math.PI:q.theta):q.theta,axial=q.axial;
+    if(snap){
+     const gap=.25/scale,lines=s.additions.children.filter(x=>x!==opt.self&&x.userData.mark?.surface===surface).map(x=>({...s.surface.polar(x.userData.mark.point),h:x.userData.mark.h}));
+     let best=null;for(const o of lines){if(Math.abs(Math.atan2(Math.sin(q.theta-o.theta),Math.cos(q.theta-o.theta)))*q.rho>w*.6)continue;for(const [side,name] of [[1,'trên'],[-1,'dưới']]){const ax=o.axial+side*((o.h+h)/2+gap),d=Math.abs(q.axial-ax);if(d*scale<1.2&&(!best||d<best.d))best={d,theta:o.theta,axial:ax,name};}}
+     if(best){theta=best.theta;axial=best.axial;label=' · Thẳng hàng, sát dòng có sẵn';}
+     else{const m=s.surface.mid(theta);if(Math.abs(q.axial-m)*scale<.6&&s.surface.point(theta,m,surface)){axial=m;label=top&&surface==='OUTER'?' · Đỉnh nhẫn':' · Giữa bản nhẫn';}}
+    }
+    const mid=s.surface.mid(theta),wide=s.surface.width(theta),room=Math.max(0,wide*.5-h/2);
+    if(h>wide)return {ok:false,reason:'Chữ cao '+(h*scale).toFixed(1)+' mm, lớn hơn bề rộng bản nhẫn '+(wide*scale).toFixed(1)+' mm ở đây.'};
+    const clamped=mid+Math.max(-room,Math.min(room,axial-mid));if(Math.abs(clamped-axial)>1e-6&&label.includes('Thẳng hàng')){noRoom=true;label=' · Chạm mép an toàn';}axial=clamped;
+    // Dựng thử decal; nếu tràn sang mép bo/vát thì lùi dần về giữa bản tới vị trí xa nhất còn nằm gọn trên mặt khắc.
+    for(const t of [1,.85,.7,.55,.4,.25,.1,0]){const ax=mid+(axial-mid)*t,r=s.surface.point(theta,ax,surface);if(!r)continue;const f=frameAt(r);if(!f.spill){fit=f;if(t<1&&!noRoom)label=' · Giữ trong mép an toàn';q.theta=theta;q.axial=ax;break;}f.geo.dispose();}
+    if(!fit)return {ok:false,reason:'Chỗ này không có mặt phẳng đủ rộng cho dấu khắc (mép bo hoặc vát). Giảm chiều rộng chữ hoặc chọn chỗ khác.'};
+   }else{fit=frameAt(at);if(fit.spill){fit.geo.dispose();return {ok:false,reason:'Không chiếu được dấu khắc tại vị trí này.'};}}
+   const {N,right,basis,inverse,depth,geo}=fit;at=fit.at;
+   const plan={ok:true,surface,scale,w,h,depth,at,N,right,basis,q,label,geo};
+   if(s.additions.children.some(x=>{const o=x.userData.mark;if(!o||x===opt.self||o.surface!==surface)return false;const p=o.point.clone().applyMatrix4(inverse);return Math.abs(p.x)<(w+o.w)/2&&Math.abs(p.y)<(h+o.h)/2&&Math.abs(p.z)<1.5/scale;}))return {...plan,ok:false,reason:noRoom?'Bản nhẫn ở đây không đủ rộng để thêm một dòng (giữ cách mép an toàn). Giảm chiều rộng chữ hoặc chọn chỗ bản rộng hơn.':'Dấu khắc đè lên dấu khắc khác. Dời lên/xuống, chọn vị trí khác hoặc giảm kích thước.'};
+   if(surface!=='INNER'&&stonesOf(s).some(x=>{const p=x.point.clone().applyMatrix4(inverse),r=stoneRadius(x.spec,scale)*1.1;return Math.abs(p.x)<w/2+r&&Math.abs(p.y)<h/2+r&&Math.abs(p.z)<1.2/scale;}))return {...plan,ok:false,reason:'Dấu khắc đè lên đá đã gắn. Chọn vị trí khác hoặc giảm kích thước.'};
+   return plan;
+  };
+  // Ảnh dấu dùng cho bản xem trước, giữ lại tới khi đổi chữ hoặc ảnh (ảnh tải bất đồng bộ: lần đầu chưa có).
+  const markReady=v=>v.engraveKind==='TEXT'?!!v.text.trim():!!v.art;
+  const previewMap=v=>{
+   const key=v.engraveKind==='TEXT'?'T:'+v.text.trim().slice(0,36):'A:'+v.art;
+   if(s.markMap?.key===key)return s.markMap.map;
+   s.markMap?.map?.dispose();s.markMap={key,map:null};
+   if(v.engraveKind==='TEXT')s.markMap.map=textTexture(v.text.trim().slice(0,36));
+   else imageTexture(v.art).then(m=>{if(s.markMap?.key===key){s.markMap.map=m;s.rehover?.();}else m.dispose();}).catch(()=>{});
+   return s.markMap.map;
+  };
+  // Xem trước tại một điểm trên nhẫn. Điểm cuối cùng được ghim (s.markHit): rời chuột sang bảng bên phải để đổi chữ
+  // hoặc chiều rộng thì bản xem trước vẫn ở đó và vẽ lại ngay với giá trị mới.
+  const previewMark=hit=>{
+   const v=live.current;
+   if(!markReady(v)){dropMarkGhost(s);setNotice('Nhập chữ hoặc tải ảnh dấu khắc trước.');return;}
+   const map=previewMap(v);if(!map){dropMarkGhost(s);return;}
+   const p=markPlan(hit,v,map.userData?.aspect||.25);
+   if(!p.basis){dropMarkGhost(s);canvas.style.cursor='not-allowed';setNotice(p.reason);return;}
+   showMarkGhost(s,map,p);canvas.style.cursor=p.ok?'copy':'not-allowed';
+   setNotice(p.ok?'Xem trước dấu khắc '+(p.w*p.scale).toFixed(1)+' × '+(p.h*p.scale).toFixed(1)+' mm'+p.label+'. Bấm để khắc.':p.reason);
+  };
+  // Dấu khắc đã đặt dưới con trỏ (nằm trước thân nhẫn), để kéo dời.
+  const markOver=e=>{const ray=rayAt(e),marks=additions.children.filter(x=>x.visible&&x.userData.mark);if(!marks.length)return null;const x=ray.intersectObjects(marks,false)[0],b=ray.intersectObjects(body.children.filter(y=>y.visible),false)[0];return x&&(!b||x.distance<=b.distance+.01)?x.object:null;};
+  let markDrag=null;
+  const dragMarkTo=e=>{
+   const d=markDrag,m=d.node.userData.mark,hit=bodyHit(e);if(!hit||hit.object.userData.role!=='BODY'){d.plan=null;dropMarkGhost(s);setNotice('Thả lên bề mặt nhẫn để dời dòng chữ.');return;}
+   const p=markPlan(hit,{...live.current,engraveZone:m.surface},m.h/m.w,{w:m.w,self:d.node});d.plan=p;
+   if(!p.basis){dropMarkGhost(s);setNotice(p.reason);return;}
+   showMarkGhost(s,d.node.material.map,p);setNotice(p.ok?'Thả để dời '+d.node.name+p.label+'.':p.reason);
+  };
+  // Shift + kéo lên/xuống trên một dòng chữ: đổi cỡ tại chỗ. Không giới hạn theo mm (chỉ là GLB xem thử); dừng ở cỡ lớn
+  // nhất còn nằm gọn trên bản nhẫn và không đè dòng khác (cùng kiểm tra với lúc đặt).
+  let markResize=null;
+  const anchorHit=node=>{const m=node.userData.mark,N=new THREE.Vector3().setFromMatrixColumn(m.inverse.clone().invert(),2).normalize(),ray=new THREE.Raycaster(m.point.clone().addScaledVector(N,.3/scaleMm()),N.clone().negate());return ray.intersectObjects(body.children.filter(x=>x.visible),false)[0]||null;};
+  const resizeMarkTo=e=>{
+   const r=markResize,m=r.node.userData.mark,scale=scaleMm(),w=Math.max(.3/scale,Math.min(40/scale,r.w0*Math.exp((r.y-e.clientY)*.012)));
+   const p=markPlan(r.hit,{...live.current,engraveZone:m.surface},m.h/m.w,{w,self:r.node,keep:true});
+   if(!p.ok){p.geo?.dispose();setNotice('Giữ cỡ '+(r.w*scale).toFixed(1)+' mm: '+p.reason);return;}
+   r.w=w;r.plan=p;showMarkGhost(s,r.node.material.map,p);setNotice('Cỡ chữ '+(p.w*scale).toFixed(1)+' × '+(p.h*scale).toFixed(1)+' mm. Thả chuột để giữ.');
+  };
+  // Dời dấu khắc: chiếu lại decal ở vị trí mới, cập nhật dữ liệu lưu và metadata (cùng định dạng với lúc đặt).
+  function moveMark(node,p){
+   const mesh=p.at.mesh?.isMesh?p.at.mesh:body.children[0],geo=new DecalGeometry(mesh,p.at.point,new THREE.Euler().setFromRotationMatrix(p.basis),new THREE.Vector3(p.w,p.h,p.depth));if(!geo.attributes.position?.count){geo.dispose();return false;}
+   node.geometry.dispose();node.geometry=geo;const point=p.at.point.clone(),{node:_n,...old}=node.userData.placement;
+   const placement={...old,widthMm:Math.round(p.w*p.scale*100)/100,heightMm:Math.round(p.h*p.scale*100)/100,surfaceMm:toMm(point.clone().sub(s.surface.center),p.scale),normal:toMm(p.N,1),tangent:toMm(p.right,1),angleDeg:Math.round(THREE.MathUtils.radToDeg(p.q.theta)*10)/10};
+   node.userData.mark={...node.userData.mark,inverse:p.basis.clone().setPosition(point).invert(),point,w:p.w,h:p.h};node.userData.placement={...placement,node:node.name};
+   node.userData.saved={...node.userData.saved,placement,point:point.toArray(),basis:p.basis.toArray(),w:p.w,h:p.h,depth:p.depth,mesh:mesh.userData.memoraId||node.userData.saved.mesh};return true;
+  }
+  const hoverMark=e=>{
+   const over=markOver(e);if(over){dropMarkGhost(s);canvas.style.cursor=e.shiftKey?'ns-resize':'grab';setNotice('Kéo để dời '+over.name+', giữ Shift rồi kéo lên/xuống để phóng to/thu nhỏ. Dòng chữ luôn nằm trong bản nhẫn; trùng dòng khác sẽ báo đỏ.');return;}
+   const hit=bodyHit(e);
+   if(!hit||hit.object.userData.role!=='BODY'){s.markHit=null;dropMarkGhost(s);canvas.style.cursor='';setNotice('Rê chuột lên bề mặt nhẫn để xem trước dấu khắc.');return;}
+   s.markHit=hit;previewMark(hit);
+  };
   const hover=e=>{
+   if(live.current.tool==='engrave'&&s.surface?.ok){hoverMark(e);return;}
    if(live.current.tool!=='gem'||!s.surface?.ok)return;
-   const ray=rayAt(e),hit=ray.intersectObjects(body.children.filter(x=>x.visible),false)[0];if(!drag&&stoneOver(ray,hit)){dropGhost(s);canvas.style.cursor='grab';return;}
+   const ray=rayAt(e),hit=ray.intersectObjects(body.children.filter(x=>x.visible),false)[0];if(!drag&&stoneOver(ray,hit)){dropGhost(s);canvas.style.cursor=e.shiftKey?'ns-resize':'grab';return;}
    if(!hit||hit.object.userData.role!=='BODY'){if(!drag)dropGhost(s);if(drag)drag.next=null;canvas.style.cursor='';return;}
    const sp=drag?drag.spec:live.current.spec,r=stoneAt(s,hit,sp,drag?.id);showGhost(s,sp,r);canvas.style.cursor=r.ok?'copy':'not-allowed';
    if(drag)drag.next=r;setNotice(r.ok?(r.label?'Tự hút: '+r.label+'. ':'')+(drag?'Thả để đặt.':'Bấm để gắn đá.')+(r.warn?.length?' '+warnText(r):''):r.reason);
   };
-  const onMove=e=>{last=e;if(down&&!drag&&Math.hypot(e.clientX-down[0],e.clientY-down[1])>5){dropGhost(s);return;}if(down&&!drag)return;if(!frameId)frameId=requestAnimationFrame(()=>{frameId=0;if(last)hover(last);});};
-  const onLeave=()=>{last=null;if(!drag)dropGhost(s);};
-  const onDown=e=>{down=[e.clientX,e.clientY];if(live.current.tool!=='gem')return;const x=stoneHit(e);if(!x)return;drag={id:x.userData.placement.id,spec:x.userData.spec,node:x,next:null,mate:x.userData.placement.pairedWith};controls.enabled=false;setSelected(drag.id);setSpec({...x.userData.spec});};
+  // Shift + kéo lên/xuống trên một viên đá: đổi cỡ trực tiếp (~50 px = 1 mm, nấc 0,1 mm). Mỗi nấc qua cùng kiểm tra
+  // với thanh trượt (reSpec); viên đối xứng đổi theo; cỡ không vừa thì giữ cỡ hợp lệ gần nhất.
+  let resize=null;
+  const resizeTo=e=>{
+   const r=resize,size=Math.round(Math.max(SIZE.min,Math.min(SIZE.max,r.start+(r.y-e.clientY)*.02))*10)/10;if(size===r.size)return;
+   const node=id=>additions.children.find(x=>x.userData.placement?.id===id),x=node(r.id),mate=r.mate&&node(r.mate);if(!x)return;
+   const list=mate?[x,mate]:[x],next={...r.spec,size},done=list.map(y=>reSpec(s,y,next,list.length>1?list.find(z=>z!==y).userData.placement.id:null)),bad=done.find(d=>!d.ok);
+   if(bad){setNotice('Giữ '+r.size+' mm, không đổi lên '+size+' mm được: '+bad.reason);return;}
+   list.forEach((y,k)=>writeStone(s,y.userData.placement.id,next,done[k]));r.size=size;r.spec=next;
+   setNotice('Cỡ đá '+size+' mm'+(mate?' (cả hai viên đối xứng)':'')+'. Thả chuột để giữ.');
+  };
+  const onMove=e=>{last=e;if(resize){if(!frameId)frameId=requestAnimationFrame(()=>{frameId=0;if(resize&&last)resizeTo(last);});return;}if(markDrag){if(!frameId)frameId=requestAnimationFrame(()=>{frameId=0;if(markDrag&&last)dragMarkTo(last);});return;}if(markResize){if(!frameId)frameId=requestAnimationFrame(()=>{frameId=0;if(markResize&&last)resizeMarkTo(last);});return;}if(down&&!drag&&Math.hypot(e.clientX-down[0],e.clientY-down[1])>5){dropGhost(s);dropMarkGhost(s);return;}if(down&&!drag)return;if(!frameId)frameId=requestAnimationFrame(()=>{frameId=0;if(last)hover(last);});};
+  s.rehover=()=>{if(drag||resize||markDrag||markResize)return;if(live.current.tool==='engrave'&&s.markHit&&s.surface?.ok)previewMark(s.markHit);else if(last)hover(last);};
+  const onLeave=()=>{last=null;if(!drag)dropGhost(s);if(live.current.tool!=='engrave'){s.markHit=null;dropMarkGhost(s);}};
+  const onDown=e=>{down=[e.clientX,e.clientY];
+   if(live.current.tool==='engrave'&&s.surface?.ok){const m=markOver(e);if(m&&e.shiftKey){const h=anchorHit(m);if(!h){setNotice('Không đổi cỡ được dòng này.');return;}markResize={node:m,w0:m.userData.mark.w,w:m.userData.mark.w,y:e.clientY,hit:h,plan:null};m.visible=false;controls.enabled=false;dropMarkGhost(s);s.markHit=null;setSelected(m.userData.placement.id);canvas.style.cursor='ns-resize';return;}if(m){markDrag={node:m,plan:null};m.visible=false;controls.enabled=false;dropMarkGhost(s);s.markHit=null;setSelected(m.userData.placement.id);canvas.style.cursor='grabbing';}return;}
+   if(live.current.tool!=='gem')return;const x=stoneHit(e);if(!x)return;
+   if(e.shiftKey){resize={id:x.userData.placement.id,mate:x.userData.placement.pairedWith,spec:{...x.userData.spec},start:x.userData.spec.size,size:x.userData.spec.size,from:x.userData.spec.size,y:e.clientY,name:x.name};controls.enabled=false;dropGhost(s);setSelected(resize.id);setSpec({...x.userData.spec});canvas.style.cursor='ns-resize';return;}
+   drag={id:x.userData.placement.id,spec:x.userData.spec,node:x,next:null,mate:x.userData.placement.pairedWith};controls.enabled=false;setSelected(drag.id);setSpec({...x.userData.spec});};
+  const endResize=()=>{const r=resize;resize=null;controls.enabled=true;if(!r)return;if(r.size!==r.from){setSpec({...r.spec});refresh();setNotice('Đã đổi cỡ '+r.name+' từ '+r.from+' thành '+r.size+' mm. Bấm Hoàn tác hoặc Ctrl+Z để trả lại.');}else setNotice('Giữ Shift và kéo lên để tăng, kéo xuống để giảm cỡ đá.');};
   const endDrag=()=>{if(!drag)return null;const d=drag;drag=null;controls.enabled=true;dropGhost(s);return d;};
-  const onCancel=()=>{endDrag();down=null;};
+  const endMarkResize=()=>{const r=markResize;markResize=null;if(!r)return null;r.node.visible=true;controls.enabled=true;dropMarkGhost(s);canvas.style.cursor='';return r;};
+  const endMarkDrag=()=>{const d=markDrag;markDrag=null;if(!d)return null;d.node.visible=true;controls.enabled=true;dropMarkGhost(s);canvas.style.cursor='';return d;};
+  const onCancel=()=>{endDrag();endResize();endMarkDrag();endMarkResize();down=null;};
   const onUp=async e=>{
+   if(resize){down=null;endResize();return;}
    const moved=!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>5;down=null;
-   const d=endDrag();if(d){if(!moved){setNotice('Đang chọn '+d.node.name+'. Kéo để di chuyển, hoặc đổi loại và cỡ ở bảng bên phải.');return;}if(d.next?.ok){writeStone(s,d.id,d.spec,d.next);if(d.mate&&additions.children.some(x=>x.userData.placement?.id===d.mate)){const q=mirrored(s,d.spec,d.next,d.mate);if(q)writeStone(s,d.mate,d.spec,q);}setNotice('Đã di chuyển '+d.node.name+(d.next.label?' · '+d.next.label:'')+'.');refresh();}else setNotice('Giữ nguyên vị trí cũ. '+(d.next?.reason||'Thả đá lên bề mặt nhẫn.'));return;}
+   if(markResize){const r=endMarkResize(),from=(r.w0*scaleMm()).toFixed(1);if(r.plan?.ok&&moveMark(r.node,r.plan)){setNotice('Đã đổi cỡ '+r.node.name+' từ '+from+' thành '+(r.plan.w*r.plan.scale).toFixed(1)+' mm. Bấm Hoàn tác hoặc Ctrl+Z để trả lại.');refresh();}else setNotice('Giữ Shift rồi kéo lên để phóng to, kéo xuống để thu nhỏ dòng chữ.');return;}
+   if(markDrag){const d=endMarkDrag();if(!moved){setNotice('Đang chọn '+d.node.name+'. Kéo để dời lên/xuống hoặc dọc bản nhẫn.');return;}
+    if(d.plan?.ok&&moveMark(d.node,d.plan)){setNotice('Đã dời '+d.node.name+d.plan.label+'. Bấm Hoàn tác hoặc Ctrl+Z để trả lại.');refresh();}else setNotice('Giữ nguyên vị trí cũ. '+(d.plan?.reason||'Thả lên bề mặt nhẫn.'));return;}
+   const d=endDrag();if(d){if(!moved){setNotice('Đang chọn '+d.node.name+'. Kéo để di chuyển, Shift + kéo lên/xuống để đổi cỡ, hoặc đổi loại và cỡ ở bảng bên phải.');return;}if(d.next?.ok){writeStone(s,d.id,d.spec,d.next);if(d.mate&&additions.children.some(x=>x.userData.placement?.id===d.mate)){const q=mirrored(s,d.spec,d.next,d.mate);if(q)writeStone(s,d.mate,d.spec,q);}setNotice('Đã di chuyển '+d.node.name+(d.next.label?' · '+d.next.label:'')+'.');refresh();}else setNotice('Giữ nguyên vị trí cũ. '+(d.next?.reason||'Thả đá lên bề mặt nhẫn.'));return;}
    if(moved)return;
    const v=live.current;if(v.tool==='orbit')return;
    if(v.tool==='inspect'){const objects=[...body.children,...additions.children].filter(x=>x.visible);const hit=rayAt(e).intersectObjects(objects,true)[0];const picked=hit&&sceneRoot(hit.object,s);setSelected(picked?sceneId(picked):'');return;}
@@ -190,19 +322,8 @@ export default function RingStudio({url,sourceId,brief,onOpenBlender,blenderBusy
     const serial=generation.current;let map;
     try{map=v.engraveKind==='TEXT'?textTexture(v.text.trim().slice(0,36)):await imageTexture(v.art);}catch(err){setNotice(err.message);return;}
     if(generation.current!==serial){map.dispose();return;}
-    const w=Math.max(1,Math.min(12,Number(v.engraveWidth)||5))/scale,h=w*(map.userData?.aspect||.25),{n}=getSurface(hit,v.axis,s.center);
-    let at={point:hit.point,normal:n,mesh:hit.object,wall:0},label='';const q=s.surface.polar(hit.point);
-    if(surface!=='SIDE'){
-     const top=Math.abs(q.theta)*q.rho*scale<2,under=(Math.PI-Math.abs(q.theta))*q.rho*scale<2,theta=v.snap?(top?0:under?Math.PI:q.theta):q.theta,mid=s.surface.mid(theta),wide=s.surface.width(theta),room=Math.max(0,wide*.35-h/2),axial=v.snap&&s.surface.point(theta,mid,surface)?mid:mid+Math.max(-room,Math.min(room,q.axial-mid)),r=s.surface.point(theta,axial,surface);
-     if(h>wide*.85){map.dispose();setNotice('Dấu cao '+(h*scale).toFixed(1)+' mm, không vừa bản nhẫn '+(wide*scale).toFixed(1)+' mm. Giảm chiều rộng dấu.');return;}
-     if(r){at=r;q.theta=theta;q.axial=axial;if(v.snap)label=top&&surface==='OUTER'?' · Đỉnh nhẫn':axial===mid?' · Giữa bản nhẫn':'';}
-    }
-    const N=at.normal,up=axisVector(v.axis);if(Math.abs(up.dot(N))>.96)up.set(0,1,0);if(Math.abs(up.dot(N))>.96)up.set(1,0,0);
-    const right=up.clone().cross(N).normalize(),y=N.clone().cross(right).normalize(),basis=new THREE.Matrix4().makeBasis(right,y,N);
-    const inverse=basis.clone().setPosition(at.point).invert();
-    if(s.additions.children.some(x=>{const o=x.userData.mark;if(!o||o.surface!==surface)return false;const p=o.point.clone().applyMatrix4(inverse);return Math.abs(p.x)<(w+o.w)/2&&Math.abs(p.y)<(h+o.h)/2&&Math.abs(p.z)<1.5/scale;})){map.dispose();setNotice('Dấu khắc đè lên dấu khắc khác. Chọn vị trí khác hoặc giảm kích thước.');return;}
-    if(surface!=='INNER'&&stonesOf(s).some(x=>{const p=x.point.clone().applyMatrix4(inverse),r=stoneRadius(x.spec,scale)*1.1;return Math.abs(p.x)<w/2+r&&Math.abs(p.y)<h/2+r&&Math.abs(p.z)<1.2/scale;})){map.dispose();setNotice('Dấu khắc đè lên đá đã gắn. Chọn vị trí khác hoặc giảm kích thước.');return;}
-    const bend=w*w/(4*Math.max(q.rho,.1))+.03,depth=Math.max(.035,at.wall?Math.min(bend,at.wall*1.4):bend);
+    const p=markPlan(hit,v,map.userData?.aspect||.25);p.geo?.dispose();if(!p.ok){map.dispose();setNotice(p.reason);return;}
+    const {w,h,depth,at,N,right,basis,q,label}=p;s.markHit=null;dropMarkGhost(s);
     const id=nextId(s,'engraving'),placement={id,type:v.engraveKind,content:v.engraveKind==='TEXT'?v.text.trim():undefined,widthMm:Math.round(w*scale*100)/100,heightMm:Math.round(h*scale*100)/100,...(v.engraveKind==='FINGERPRINT'?{hand:v.hand,finger:v.finger}:{}),surfaceMm:toMm(at.point.clone().sub(s.surface.center),scale),normal:toMm(N,1),tangent:toMm(right,1),angleDeg:Math.round(THREE.MathUtils.radToDeg(q.theta)*10)/10,anchor:{surface}};
     if(!addMark(s,map,{placement,art:v.engraveKind==='TEXT'?'':v.art,surface,point:at.point.toArray(),basis:basis.toArray(),w,h,depth,mesh:at.mesh.userData.memoraId})){setNotice('Không chiếu được dấu khắc tại vị trí này.');return;}
     setNotice('Đã chiếu dấu khắc lên bề mặt'+label+'.');
@@ -210,8 +331,11 @@ export default function RingStudio({url,sourceId,brief,onOpenBlender,blenderBusy
    refresh();
   };
   const events=[['pointerdown',onDown],['pointerup',onUp],['pointermove',onMove],['pointerleave',onLeave],['pointercancel',onCancel]];for(const [n,f] of events)canvas.addEventListener(n,f);
-  return()=>{generation.current++;cancelAnimationFrame(raf);ro.disconnect();cancelAnimationFrame(frameId);for(const [n,f] of events)canvas.removeEventListener(n,f);dropGhost(s);controls.dispose();clearPreview(s);if(s.helper){s.helper.geometry.dispose();s.helper.material.dispose();}disposeRig(s.rig);dispose(root);env.dispose();renderer.dispose();canvas.remove();sref.current=null;};
+  return()=>{generation.current++;cancelAnimationFrame(raf);ro.disconnect();cancelAnimationFrame(frameId);resize=null;for(const [n,f] of events)canvas.removeEventListener(n,f);dropGhost(s);dropMarkGhost(s);s.markMap?.map?.dispose();s.markMap=null;s.rehover=null;controls.dispose();clearPreview(s);if(s.helper){s.helper.geometry.dispose();s.helper.material.dispose();}disposeRig(s.rig);dispose(root);env.dispose();renderer.dispose();canvas.remove();sref.current=null;};
  },[]);
+ // Bản xem trước dấu khắc đổi ngay khi đổi chữ, ảnh, chiều rộng, mặt hoặc chế độ hút; bỏ khi rời công cụ khắc.
+ useEffect(()=>{sref.current?.rehover?.();},[text,art,engraveKind,engraveWidth,engraveZone,snap,axis]);
+ useEffect(()=>{const s=sref.current;if(tool!=='engrave'&&s){s.markHit=null;dropMarkGhost(s);}},[tool]);
  useEffect(()=>{
   const s=sref.current;if(!s)return;let cancelled=false;loaded.current=false;pending.current=null;history.current={past:[],now:null,key:'',at:0,silent:false};setUndoCount(0);generation.current++;setLoading(!!url);setNotice('');setSelected('');setHidden({});setSolo('');clearPreview(s);dispose(s.body);s.body.clear();dispose(s.additions);s.additions.clear();s.original.clear();dropGhost(s);s.surface=null;setMeasured(null);setAxisLock('');setTopDeg(0);setTool('orbit');undoRef.current=[];setFills(0);refresh();
   const attach=obj=>{
@@ -284,10 +408,10 @@ export default function RingStudio({url,sourceId,brief,onOpenBlender,blenderBusy
  {tool==='gem'?<div className="space-y-4"><div className="space-y-2"><span className="su-label">{pickedStone?'Sửa '+pickedStone.slot:'Loại đá'}</span><div className="grid grid-cols-2 gap-2">{STONES.map(g=><button type="button" key={g.id} className="studio-choice !p-2.5 flex items-center gap-2 text-xs font-semibold" aria-pressed={spec.stone===g.id} onClick={()=>changeSpec({stone:g.id})}><span className="h-4 w-4 shrink-0 rounded-full border border-black/10" style={{background:g.color}}/>{g.name}</button>)}</div></div>
  <div className="grid grid-cols-2 gap-2"><Field label="Kiểu cắt"><select className="field" value={spec.cut} onChange={e=>changeSpec({cut:e.target.value})}>{CUTS.map(([id,n])=><option key={id} value={id}>{n}</option>)}</select></Field><Field label="Kiểu gắn"><select className="field" value={spec.setting} onChange={e=>changeSpec({setting:e.target.value})}>{Object.entries(SETTINGS).map(([id,x])=><option key={id} value={id}>{x.name}</option>)}</select></Field></div>
  <Field label="Đường kính đá (mm)"><div className="flex items-center gap-3"><input aria-label="Đường kính đá" type="range" className="min-w-0 flex-1 accent-teal" min={SIZE.min} max={SIZE.max} step={SIZE.step} value={spec.size} onChange={e=>changeSpec({size:Number(e.target.value)})}/><span className="rounded-lg border px-2 py-1 text-sm font-semibold">{spec.size} mm</span></div></Field>
- {pickedStone?<div className="grid grid-cols-2 gap-2"><Button size="sm" onClick={()=>setSelected('')}>Gắn viên mới</Button><Button size="sm" onClick={()=>remove(pickedStone.id)}><Trash2 size={14}/>Xóa viên này</Button></div>:<p className="su-help">{stoneCount}/{MAX_STONES} viên. Bấm vào viên đã gắn để sửa, kéo để di chuyển.</p>}</div>:tool==='engrave'?<div className="space-y-4"><Field label="Dạng dấu khắc"><select className="field" value={engraveKind} onChange={e=>{setEngraveKind(e.target.value);setArt('');}}>{[['TEXT','Tên / ngày tháng'],['FINGERPRINT','Vân tay'],['SOUNDWAVE','Sóng âm (ảnh)']].map(([id,n])=><option key={id} value={id}>{n}</option>)}</select></Field><Field label="Vị trí"><select className="field" value={engraveZone} onChange={e=>setEngraveZone(e.target.value)}>{[['INNER','Mặt trong'],['OUTER','Mặt ngoài'],['SIDE','Mặt cạnh']].map(([id,n])=><option key={id} value={id}>{n}</option>)}</select></Field>
+ {pickedStone?<div className="grid grid-cols-2 gap-2"><Button size="sm" onClick={()=>setSelected('')}>Gắn viên mới</Button><Button size="sm" onClick={()=>remove(pickedStone.id)}><Trash2 size={14}/>Xóa viên này</Button></div>:<p className="su-help">{stoneCount}/{MAX_STONES} viên. Bấm vào viên đã gắn để sửa, kéo để di chuyển, giữ Shift rồi kéo lên/xuống để đổi cỡ.</p>}</div>:tool==='engrave'?<div className="space-y-4"><Field label="Dạng dấu khắc"><select className="field" value={engraveKind} onChange={e=>{setEngraveKind(e.target.value);setArt('');}}>{[['TEXT','Tên / ngày tháng'],['FINGERPRINT','Vân tay'],['SOUNDWAVE','Sóng âm (ảnh)']].map(([id,n])=><option key={id} value={id}>{n}</option>)}</select></Field><Field label="Vị trí"><select className="field" value={engraveZone} onChange={e=>setEngraveZone(e.target.value)}>{[['INNER','Mặt trong'],['OUTER','Mặt ngoài'],['SIDE','Mặt cạnh']].map(([id,n])=><option key={id} value={id}>{n}</option>)}</select></Field>
  {engraveKind==='TEXT'?<Field label="Nội dung"><input className="field" maxLength={36} value={text} onChange={e=>setText(e.target.value)}/></Field>:<label className="su-button su-outline w-full cursor-pointer"><Upload size={15}/>{art?'Đổi ảnh dấu khắc':'Tải SVG hoặc ảnh đen trắng'}<input type="file" accept="image/svg+xml,image/png,image/jpeg,image/webp" className="hidden" onChange={e=>onArt(e.target.files?.[0])}/></label>}
  {engraveKind==='FINGERPRINT'&&<div className="grid grid-cols-2 gap-2"><Field label="Bàn tay"><select className="field" value={hand} onChange={e=>setHand(e.target.value)}><option value="LEFT">Trái</option><option value="RIGHT">Phải</option></select></Field><Field label="Ngón tay"><select className="field" value={finger} onChange={e=>setFinger(e.target.value)}>{[['THUMB','Cái'],['INDEX','Trỏ'],['MIDDLE','Giữa'],['RING','Áp út'],['LITTLE','Út']].map(([v,n])=><option value={v} key={v}>{n}</option>)}</select></Field></div>}
- <Field label="Chiều rộng dấu (mm)"><div className="flex items-center gap-3"><input aria-label="Chiều rộng dấu khắc" type="range" className="min-w-0 flex-1 accent-teal" min="1" max="12" step=".5" value={engraveWidth} onChange={e=>setEngraveWidth(e.target.value)}/><span className="rounded-lg border px-2 py-1 text-sm font-semibold">{engraveWidth} mm</span></div></Field><p className="su-help">Dấu khắc là decal preview, không cắt sâu vào mesh. Ảnh dấu được xử lý tại trình duyệt.</p></div>:tool==='fill'?<div className="space-y-3 rounded-xl bg-stone-50 p-4"><p className="text-sm font-semibold">Lấp phần lõm ở lòng nhẫn</p><p className="su-help">Bấm vào giữa chỗ lõm. Đáy được nâng lên phẳng với hai gờ bên cạnh, size lòng nhẫn không đổi. Nhẫn sẽ nặng hơn vì thêm kim loại.</p><Button size="sm" className="w-full" disabled={!fills} onClick={undoLast}><Undo2 size={14}/>Hoàn tác lấp lõm</Button></div>:<div className="rounded-xl bg-stone-50 p-4 text-center"><Gem size={22} className="mx-auto mb-2 text-stone-400"/><p className="su-help">Chọn Đính đá hoặc Dấu khắc để mở cấu hình tương ứng.</p></div>}</div></Tabs.Content>
+ <Field label="Chiều rộng dấu (mm)"><div className="flex items-center gap-3"><input aria-label="Chiều rộng dấu khắc" type="range" className="min-w-0 flex-1 accent-teal" min="1" max="12" step=".5" value={engraveWidth} onChange={e=>setEngraveWidth(e.target.value)}/><span className="rounded-lg border px-2 py-1 text-sm font-semibold">{engraveWidth} mm</span></div></Field><p className="su-help">Rê chuột lên nhẫn để xem trước chữ khắc lõm (đỏ: không đặt được, ví dụ trùng dòng khác); đổi nội dung hoặc chiều rộng thì bản xem trước đổi theo. Kéo một dòng đã khắc để dời lên/xuống; giữ Shift rồi kéo lên/xuống để phóng to/thu nhỏ. Dòng chữ luôn nằm trong bản nhẫn. Đặt gần một dòng có sẵn thì tự thẳng hàng sát trên/dưới để khắc nhiều dòng (bật Tự hút). Dấu khắc là decal preview, không cắt sâu vào mesh. Ảnh dấu được xử lý tại trình duyệt.</p></div>:tool==='fill'?<div className="space-y-3 rounded-xl bg-stone-50 p-4"><p className="text-sm font-semibold">Lấp phần lõm ở lòng nhẫn</p><p className="su-help">Bấm vào giữa chỗ lõm. Đáy được nâng lên phẳng với hai gờ bên cạnh, size lòng nhẫn không đổi. Nhẫn sẽ nặng hơn vì thêm kim loại.</p><Button size="sm" className="w-full" disabled={!fills} onClick={undoLast}><Undo2 size={14}/>Hoàn tác lấp lõm</Button></div>:<div className="rounded-xl bg-stone-50 p-4 text-center"><Gem size={22} className="mx-auto mb-2 text-stone-400"/><p className="su-help">Chọn Đính đá hoặc Dấu khắc để mở cấu hình tương ứng.</p></div>}</div></Tabs.Content>
  <Tabs.Content value="mesh" className="mt-4 space-y-4"><div className="flex items-center justify-between"><span className="su-label">Các thành phần</span><Pill>{bodyCount} BODY</Pill></div><div className="max-h-64 space-y-2 overflow-y-auto">{meshes.map(m=><div key={m.id} className={'flex items-center gap-2 rounded-xl border p-2 '+(selected===m.id?'border-teal bg-emerald-50':'border-stone-200')}><button className="min-w-0 flex-1 text-left" onClick={()=>{setSelected(m.id);setTool('inspect');}}><div className="truncate text-xs font-bold">{m.name}</div><div className="text-[10px] text-stone-500">{m.faces.toLocaleString()} faces</div></button><select aria-label={'Phân loại '+m.name} className="rounded-lg border bg-white p-1.5 text-xs" value={m.role} onChange={e=>setRole(m.id,e.target.value)}>{roles.map(r=><option key={r}>{r}</option>)}</select></div>)}</div><Disclosure title={<><Ruler size={15}/>Kích thước & trục</>} defaultOpen><div className="grid grid-cols-3 gap-2"><Field label="Lòng (mm)"><input aria-label="Lòng nhẫn (mm)" className="field !px-2.5" type="number" min="10" max="30" step=".1" disabled={placements.length>0} value={inner} onChange={e=>setInner(e.target.value)} onBlur={()=>setInner(v=>Math.max(10,Math.min(30,Number(v)||18)))}/></Field><Field label="Trục lỗ"><select className="field !px-2.5" value={axisLock} disabled={placements.length>0} onChange={e=>setAxisLock(e.target.value)}><option value="">Tự động ({axis.toUpperCase()})</option>{['x','y','z'].map(a=><option key={a} value={a}>{a.toUpperCase()}</option>)}</select></Field><Field label="Đỉnh nhẫn"><select className="field !px-2.5" value={topDeg} disabled={placements.length>0} onChange={e=>setTopDeg(Number(e.target.value))}>{[0,90,180,270].map(d=><option key={d} value={d}>{d}°</option>)}</select></Field></div>
  {measured?<table className="w-full text-xs" data-testid="measured"><thead><tr className="text-left text-stone-500"><th className="py-1 font-medium">Đo được</th><th className="font-medium">GLB</th><th className="font-medium">Yêu cầu</th></tr></thead><tbody>{[['Lòng',measured.innerMm,want?.innerMm],['Rộng bản',measured.widthMm,want?.widthMm],['Độ dày',measured.thicknessMm,want?.thicknessMm],['Chỗ mỏng nhất',measured.minThicknessMm,null]].map(([n,v,w])=><tr key={n} className="border-t"><td className="py-1.5">{n}</td><td className={'font-bold '+(w&&Math.abs(v-w)>.2?'text-amber-700':'')}>{v.toFixed(2)} mm</td><td>{w?w+' mm'+(Math.abs(v-w)>.2?' · lệch '+(v-w>0?'+':'')+(v-w).toFixed(1):' ✓'):'—'}</td></tr>)}</tbody></table>:<p className="text-xs text-amber-800">Chưa đo được lòng nhẫn.</p>}
  <p className="su-help">Quy đổi theo lòng nhẫn. Bản và độ dày của GLB do AI tạo có thể lệch; kỹ thuật dựng CAD theo cột Yêu cầu.{placements.length>0?' Xóa đá và dấu khắc để đổi số đo.':''}</p></Disclosure></Tabs.Content>
