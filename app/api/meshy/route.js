@@ -79,8 +79,12 @@ export async function POST(req){
   const nonce=nonceFor(b);
   if(b.kind==='concept'){
    if(!images.has(b.model))fail('Model ảnh không hỗ trợ.');
-   // With the picture of the shape chat as reference (same as the backend's referenceAssetId).
-   if(b.reference)return NextResponse.json(await create(req,'/image-to-image',{ai_model:b.model,prompt:promptFor(b),background:'transparent',aspect_ratio:'1:1',reference_image_urls:[await resolveImage(req,b.reference)]},{kind:'concept',model:b.model,prompt:promptFor(b),reference:hash(String(b.reference.data||JSON.stringify(b.reference)))},nonce));
+   // With the "Hình trên nhẫn" pictures of the shape chat as references (1 to 3).
+   if(b.references!==undefined){
+    if(!Array.isArray(b.references)||b.references.length<1||b.references.length>3)fail('Gửi từ 1 đến 3 ảnh tham chiếu.');
+    const urls=await Promise.all(b.references.map(r=>resolveImage(req,r)));
+    return NextResponse.json(await create(req,'/image-to-image',{ai_model:b.model,prompt:promptFor(b),background:'transparent',aspect_ratio:'1:1',reference_image_urls:urls},{kind:'concept',model:b.model,prompt:promptFor(b),references:hash(urls.join('|'))},nonce));
+   }
    return NextResponse.json(await create(req,'/text-to-image',{ai_model:b.model,prompt:promptFor(b),background:'transparent',aspect_ratio:'1:1'},undefined,nonce));
   }
   if(['reimage','views','angle'].includes(b.kind)){

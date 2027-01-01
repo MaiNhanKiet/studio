@@ -1,6 +1,6 @@
 const {chromium}=require('playwright-core');
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const base='http://127.0.0.1:3100',dir=path.join(__dirname,'.ui-qa');
+const base=process.env.STUDIO_URL||'http://127.0.0.1:3100',dir=path.join(__dirname,'.ui-qa');
 fs.mkdirSync(dir,{recursive:true});
 const executablePath=['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe','C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe','C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe','C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe'].find(fs.existsSync);
 if(!executablePath)throw Error('No Chromium browser found');
@@ -12,9 +12,14 @@ if(!executablePath)throw Error('No Chromium browser found');
  page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/api/meshy**',async route=>{if(route.request().method()==='POST'){paidPosts++;await route.abort();}else await route.continue();});
  try {
+ await page.route('**/api/ring-design',r=>r.request().method()==='GET'?r.fulfill({json:{lightrag:'UP',secretLoaded:true}}):r.fulfill({json:{statusCode:200,message:'OK',data:{status:'READY',restrictedTopics:[],multiMaterial:false,notice:null,questions:[],reply:'Đủ thông tin',spec:{},missingFields:[],summary:'Nhẫn trơn tối giản.',meshyPrompt:'x',shapePrompt:'A plain minimal ring band',flags:{promptInjection:false},language:'vi',latencyMs:1,model:'fake'}}}));
  await page.goto(base,{waitUntil:'domcontentloaded',timeout:45000});
  await page.getByText('Meshy sẵn sàng',{exact:true}).waitFor();
  await page.getByRole('heading',{name:'Tạo ảnh concept',exact:true}).waitFor();
+ // Bước concept chỉ còn chat: dùng một mô tả READY giả rồi mới tạo được ảnh.
+ await page.evaluate(()=>sessionStorage.clear());
+ await page.getByLabel('Tin nhắn mô tả hình dáng').fill('nhẫn trơn');await page.getByRole('button',{name:'Gửi',exact:true}).click();
+ await page.getByRole('button',{name:'Dùng mô tả này cho ảnh concept',exact:true}).click();
  assert.equal(await page.getByRole('button',{name:'Tạo ảnh concept',exact:true}).evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(18, 109, 98)');
  await page.evaluate(()=>window.scrollTo(0,0));
  await page.screenshot({path:path.join(dir,'01-concept.png'),fullPage:true});

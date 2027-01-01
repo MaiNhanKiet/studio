@@ -1,23 +1,17 @@
 'use client';
-import {Ruler,Gem,FileText} from 'lucide-react';
-import {Field,Disclosure,cn} from './studio-ui';
-import {STONES,CUTS} from './stone-catalog';
-import {STYLES,METALS,FINISHES,LAYOUTS,LIMITS,buildPrompt,hasStones,cleanBrief} from './ring-brief';
+import {FileText} from 'lucide-react';
+import {Disclosure} from './studio-ui';
+import {buildPrompt} from './ring-brief';
 import ShapeChat from './shape-chat';
 const TEXT_MAX=450;// a READY shape description from the chat is at most 450 characters
-function Choice({on,onClick,children,className,disabled}){return <button type="button" disabled={disabled} aria-pressed={on} onClick={onClick} className={cn('studio-choice !p-2.5 text-xs font-semibold',className)}>{children}</button>;}
-function Mm({label,k,brief,set,disabled}){const [min,max,step]=LIMITS[k];return <label className="block min-w-0"><span className="mb-1 block truncate text-xs text-stone-500">{label}</span><input aria-label={label} className="field !px-2.5" type="number" min={min} max={max} step={step} value={brief[k]} disabled={disabled} onChange={e=>set({[k]:e.target.value})} onBlur={()=>set({[k]:cleanBrief(brief)[k]})}/></label>;}
+// Concept step: only the shape chat. Material, stones and sizes are chosen on the GLB (step 4), so
+// the image prompt uses the neutral defaults of ring-brief (silver, no stones, 18/4/2 mm).
 export default function BriefPanel({brief,onChange,disabled,reference,onReference}){
- const set=p=>onChange({...brief,...p}),stones=hasStones(brief),prompt=buildPrompt(brief);
+ const set=p=>onChange({...brief,...p}),prompt=buildPrompt(brief);
  return <div className="space-y-5">
- <ShapeChat disabled={disabled} onApply={d=>set({style:'custom',text:d.shapePrompt.slice(0,TEXT_MAX)})} onPicture={url=>onReference?.(url?{data:url,on:true}:null)}/>
- {reference&&<label className="flex items-center gap-2 rounded-lg bg-teal/5 px-3 py-2 text-xs text-ink"><input type="checkbox" checked={reference.on} disabled={disabled} onChange={e=>onReference({...reference,on:e.target.checked})}/><img src={reference.data} alt="" className="h-8 w-8 rounded object-contain bg-white"/>Dùng ảnh mẫu của chat làm ảnh tham chiếu khi tạo concept</label>}
- <div className="space-y-2"><span className="su-label">Mẫu nhẫn</span><div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-3">{STYLES.map(([id,n])=><Choice key={id} disabled={disabled} on={brief.style===id} onClick={()=>set({style:id})} className="text-center">{n}</Choice>)}</div></div>
- <Field label={brief.style==='custom'?'Mô tả mẫu (bắt buộc)':'Mô tả thêm (tùy chọn)'} hint={brief.text.length+'/'+TEXT_MAX+' ký tự · có thể viết tiếng Việt, hoặc dùng chat AI ở trên'}><textarea aria-label="Mô tả mẫu nhẫn" className="field min-h-[84px] resize-y" maxLength={TEXT_MAX} value={brief.text} disabled={disabled} onChange={e=>set({text:e.target.value})} placeholder="Ví dụ: hai dải kim loại đan nhau, mềm mại, tối giản"/></Field>
- <div className="space-y-2"><span className="su-label">Chất liệu</span><div className="grid grid-cols-2 gap-2">{METALS.map(([id,n,c])=><Choice key={id} disabled={disabled} on={brief.metal===id} onClick={()=>set({metal:id})} className="flex items-center gap-2"><span className="h-5 w-5 shrink-0 rounded-full border border-black/10" style={{background:c}}/>{n}</Choice>)}</div><div className="grid grid-cols-3 gap-2">{FINISHES.map(([id,n])=><Choice key={id} disabled={disabled} on={brief.finish===id} onClick={()=>set({finish:id})} className="text-center">{n}</Choice>)}</div></div>
- <div className="space-y-2"><span className="su-label flex items-center gap-2"><Gem size={15}/>Đá</span><div className="grid grid-cols-2 gap-2">{LAYOUTS.map(([id,n])=><Choice key={id} disabled={disabled} on={brief.layout===id} onClick={()=>set({layout:id})} className="text-center">{n}</Choice>)}</div>
- {stones&&<div className="space-y-2 rounded-xl bg-stone-50 p-3"><div className="grid grid-cols-2 gap-2">{STONES.map(s=><Choice key={s.id} disabled={disabled} on={brief.stone===s.id} onClick={()=>set({stone:s.id})} className="flex items-center gap-2"><span className="h-4 w-4 shrink-0 rounded-full border border-black/10" style={{background:s.color}}/>{s.name}</Choice>)}</div><div className="grid grid-cols-2 gap-2"><label><span className="mb-1 block text-xs text-stone-500">Kiểu cắt</span><select aria-label="Kiểu cắt đá" className="field" value={brief.cut} disabled={disabled} onChange={e=>set({cut:e.target.value})}>{CUTS.map(([id,n])=><option key={id} value={id}>{n}</option>)}</select></label><Mm label="Cỡ đá (mm)" k="stoneMm" brief={brief} set={set} disabled={disabled}/></div><p className="su-help">Ảnh sẽ có đá để bạn hình dung. Khi dựng 3D, hệ thống bỏ đá khỏi ảnh để bạn tự gắn đá thật ở bước 4.</p></div>}</div>
- <div className="space-y-2"><span className="su-label flex items-center gap-2"><Ruler size={15}/>Kích thước (mm)</span><div className="grid grid-cols-3 gap-2"><Mm label="Lòng nhẫn" k="innerMm" brief={brief} set={set} disabled={disabled}/><Mm label="Rộng bản" k="widthMm" brief={brief} set={set} disabled={disabled}/><Mm label="Độ dày" k="thicknessMm" brief={brief} set={set} disabled={disabled}/></div><p className="su-help">Chu vi lòng {(cleanBrief(brief).innerMm*Math.PI).toFixed(1)} mm. AI chỉ bám gần đúng tỷ lệ; hệ thống đo lại và quy đổi theo lòng nhẫn sau khi có GLB.</p></div>
+ <ShapeChat disabled={disabled} onApply={d=>set({style:'custom',text:d.shapePrompt.slice(0,TEXT_MAX)})} onPicture={urls=>onReference?.(urls.length?{items:urls,on:reference?.on??true}:null)}/>
+ {reference&&<label className="flex items-center gap-2 rounded-lg bg-teal/5 px-3 py-2 text-xs text-ink"><input type="checkbox" checked={reference.on} disabled={disabled} onChange={e=>onReference({...reference,on:e.target.checked})}/>{reference.items.map((u,i)=><img key={i} src={u} alt="" className="h-8 w-8 rounded object-contain bg-white"/>)}Dùng ảnh "Hình trên nhẫn" làm ảnh tham chiếu khi tạo concept</label>}
+ {brief.text.trim()?<p className="su-help">Đã dùng mô tả từ chat. Chất liệu, đá và kích thước chọn ở bước 4 sau khi có GLB.</p>:<p className="su-help">Chat tới khi có "Mẫu phôi nhẫn" rồi bấm "Dùng mô tả này cho ảnh concept". Chất liệu, đá và kích thước chọn ở bước 4 sau khi có GLB.</p>}
  <Disclosure title={<><FileText size={16}/>Xem prompt gửi AI</>}><p data-testid="final-prompt" className="whitespace-pre-wrap break-words rounded-lg bg-stone-50 p-3 text-xs leading-relaxed text-stone-600">{prompt}</p><p className="su-help">{prompt.length}/800 ký tự</p></Disclosure>
  </div>;
 }

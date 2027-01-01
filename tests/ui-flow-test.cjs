@@ -1,7 +1,7 @@
 // Toàn luồng: yêu cầu -> nhiều lần tạo ảnh (lưu) -> góc nhìn bỏ đá -> GLB -> kiểm tra lưới bằng engine thật -> gắn đá tự hút -> xuất file.
 // Meshy được giả lập, không tốn credit. Chạy khi app ở cổng 3100: node tests/ui-flow-test.cjs
 const {chromium}=require('playwright-core'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const base='http://127.0.0.1:3100',dir=path.join(__dirname,'.ui-qa');fs.mkdirSync(dir,{recursive:true});
+const base=process.env.STUDIO_URL||'http://127.0.0.1:3100',dir=path.join(__dirname,'.ui-qa');fs.mkdirSync(dir,{recursive:true});
 const exe=['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe','C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe','C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'].find(fs.existsSync);
 const glb=fs.readFileSync(path.join(__dirname,'fixtures','meshy-ring.glb'));
 (async()=>{
@@ -22,21 +22,27 @@ const glb=fs.readFileSync(path.join(__dirname,'fixtures','meshy-ring.glb'));
  const still=async n=>{await page.waitForTimeout(200);await page.screenshot({path:path.join(dir,n)});}; // không cuộn trang
  const note=page.locator('.studio-stage [role=status]').last();
  try{
+  // Bước concept chỉ còn chat: LightRAG giả trả READY, mô tả hình dáng đi vào prompt.
+  await page.route('**/api/ring-design',r=>r.request().method()==='GET'?r.fulfill({json:{lightrag:'UP',secretLoaded:true}}):r.fulfill({json:{statusCode:200,message:'OK',data:{status:'READY',restrictedTopics:[],multiMaterial:false,notice:null,questions:[],reply:'Đủ thông tin',spec:{},missingFields:[],summary:'Nhẫn hai dải xoắn mềm mại, tối giản.',meshyPrompt:'x',shapePrompt:'A ring of two intertwined soft bands, minimal',flags:{promptInjection:false},language:'vi',latencyMs:1,model:'fake'}}}));
   await page.goto(base,{waitUntil:'domcontentloaded'});await page.getByText('Meshy sẵn sàng',{exact:true}).waitFor();
-  // 1. Yêu cầu của người dùng đi vào prompt
-  await btn('Dây xoắn').click();await btn('Vàng').click();await btn('1 viên chính').click();await btn('Ruby').click();
-  await page.getByRole('spinbutton',{name:'Rộng bản'}).fill('3.5');await page.getByRole('spinbutton',{name:'Độ dày'}).fill('2.2');await page.getByRole('textbox',{name:'Mô tả mẫu nhẫn'}).fill('mềm mại, tối giản');
+  await page.evaluate(()=>sessionStorage.clear());
+  // 1. Mô tả từ chat đi vào prompt; chất liệu, đá, kích thước không còn ở bước này
+  assert.equal(await btn('Tạo ảnh concept').isDisabled(),true,'chưa có mô tả thì chưa tạo được');
+  for(const gone of ['Bạc 925','1 viên chính'])assert.equal(await btn(gone).count(),0,'còn nút '+gone);
+  await page.getByLabel('Tin nhắn mô tả hình dáng').fill('nhẫn hai dải xoắn');await btn('Gửi').click();await btn('Dùng mô tả này cho ảnh concept').click();
   await btn('Xem prompt gửi AI').click();const prompt=await page.getByTestId('final-prompt').textContent();
-  for(const x of ['intertwined','mềm mại','yellow gold','red ruby','band width 3.5 mm','wall thickness 2.2 mm','inner diameter 18 mm'])assert.ok(prompt.includes(x),'prompt thiếu '+x);assert.ok(prompt.length<=800);
+  for(const x of ['intertwined soft bands','925 sterling silver','Bare metal only','band width 4 mm','inner diameter 18 mm'])assert.ok(prompt.includes(x),'prompt thiếu '+x);assert.ok(prompt.length<=800);
   // 2. Tạo nhiều lần với cùng yêu cầu, mỗi lần là task mới
   for(let n=1;n<=2;n++){await btn('Tạo ảnh concept').click();await btn('Xác nhận').click();await page.getByText(n+' ảnh đã lưu',{exact:true}).waitFor();await btn('Chọn lần tạo '+n).waitFor();}
   assert.equal(posts[0].prompt,prompt);assert.notEqual(posts[0].requestId,posts[1].requestId);await shot('20-brief-attempts.png');
   mark('xong tạo ảnh');
   // 3. Tải lại trang vẫn còn ảnh và yêu cầu
-  await page.reload({waitUntil:'domcontentloaded'});await page.getByText('2 ảnh đã lưu',{exact:true}).waitFor();assert.equal(await page.getByRole('spinbutton',{name:'Rộng bản'}).inputValue(),'3.5');assert.ok(await page.getByAltText('Concept nhẫn đã chọn').evaluate(i=>i.decode().then(()=>i.naturalWidth===256)));
+  await page.reload({waitUntil:'domcontentloaded'});await page.getByText('2 ảnh đã lưu',{exact:true}).waitFor();await page.getByText('Đã dùng mô tả từ chat.',{exact:false}).waitFor();assert.ok(await page.getByAltText('Concept nhẫn đã chọn').evaluate(i=>i.decode().then(()=>i.naturalWidth===256)));
   mark('xong lưu/khôi phục');
   // 4. Góc nhìn bỏ đá; ảnh gốc có đá bị loại khỏi bộ dựng 3D
-  await btn('Chọn lần tạo 1').click();await btn('Tạo nhiều góc nhìn').click();assert.ok(await page.getByRole('switch',{name:'Bỏ đá khỏi các góc'}).isChecked());assert.ok(await page.getByRole('checkbox',{name:'Chọn ảnh 1',exact:true}).isDisabled());
+  await btn('Chọn lần tạo 1').click();await btn('Tạo nhiều góc nhìn').click();
+  // Concept không còn đá theo mặc định: tự bật "bỏ đá" để vẫn thử nhánh này.
+  const strip=page.getByRole('switch',{name:'Bỏ đá khỏi các góc'});if(!await strip.isChecked())await strip.click();assert.ok(await strip.isChecked());assert.ok(await page.getByRole('checkbox',{name:'Chọn ảnh 1',exact:true}).isDisabled());
   await btn(/^Tạo bộ góc ·/,false).click();await btn('Xác nhận').click();await btn('Tiếp tục dựng từ 3 ảnh').waitFor();
   assert.match(posts[2].prompt,/REMOVE every gemstone/);assert.ok(posts[2].prompt.endsWith('no props.'),'prompt góc nhìn bị cắt');assert.equal(posts[2].reference.taskId,'qa-flow-task-1');await shot('21-stripped-views.png');
   await page.reload({waitUntil:'domcontentloaded'});await page.getByText('2 ảnh đã lưu',{exact:true}).waitFor();await btn('Chọn lần tạo 1').click();await btn('Tạo nhiều góc nhìn').click();await btn('Tiếp tục dựng từ 3 ảnh').click();
@@ -47,10 +53,10 @@ const glb=fs.readFileSync(path.join(__dirname,'fixtures','meshy-ring.glb'));
   mark('xong GLB');
   // 6. Engine Blender thật qua Tailscale
   await btn('Kiểm tra lưới').click();await page.getByText(/Lưới kín, không lỗi · 30\.000 tam giác/).waitFor({timeout:60000});
-  await page.getByRole('tab',{name:'Mesh',exact:true}).click();const table=await page.getByTestId('measured').innerText();assert.match(table,/Lòng\s+18\.00 mm/);assert.match(table,/3\.5 mm/);
+  await page.getByRole('tab',{name:'Mesh',exact:true}).click();const table=await page.getByTestId('measured').innerText();assert.match(table,/Lòng\s+18\.00 mm/);assert.match(table,/4 mm/);
   mark('xong engine thật');
   // 7. Gắn đá
-  await btn('Gắn đá').click();assert.equal(await btn('Ruby').getAttribute('aria-pressed'),'true');
+  await btn('Gắn đá').click();await btn('Ruby').click();assert.equal(await btn('Ruby').getAttribute('aria-pressed'),'true');
   await page.locator('.studio-viewport').evaluate(e=>scrollTo(0,e.getBoundingClientRect().top+scrollY-90));await page.waitForTimeout(700);const box=await page.locator('.studio-viewport canvas').boundingBox(),good=[];let bad=null;
   const t0=Date.now();let moves=0;for(let y=.12;y<.5;y+=.055)for(let x=.36;x<.67;x+=.045){moves++;const p=[box.x+box.width*x,box.y+box.height*y];await page.mouse.move(...p);await page.waitForTimeout(22);const t=await note.innerText();if(/Bấm để gắn đá/.test(t))good.push({p,t});if(!bad&&/Lưu ý:/.test(t))bad={p,t};}
   console.log('rê chuột',moves,'điểm,',Math.round((Date.now()-t0)/moves),'ms/điểm');assert.ok(good.length>5,'không tìm thấy điểm gắn được: '+good.length);const top=good.find(g=>/Đỉnh nhẫn/.test(g.t))||good[0];
@@ -75,7 +81,7 @@ const glb=fs.readFileSync(path.join(__dirname,'fixtures','meshy-ring.glb'));
   for(const n of ['RING_ROOT','RING_BODY','GEM_SLOT_01','GEM_SETTING_01','GEMSTONE_01','GEM_SLOT_02','ENGRAVING_TEXT_01','ENGRAVING_SOUNDWAVE_02'])assert.ok(names.includes(n),'GLB thiếu '+n+': '+names);
   const slot=j.nodes.find(n=>n.name==='GEM_SLOT_01');assert.deepEqual(slot.children.map(i=>j.nodes[i].name),['GEM_SETTING_01','GEMSTONE_01']);
   await page.getByRole('tab',{name:'Scene',exact:true}).click();const meta=JSON.parse(await save('Metadata')),g1=meta.placements.find(p=>p.slot==='GEM_SLOT_01');
-  assert.equal(meta.schema,'memora.ring.v2');assert.equal(meta.placements.length,4,'không khắc chồng');assert.equal(g1.stoneId,'SAPPHIRE');const wave=meta.placements.find(p=>p.type==='SOUNDWAVE');assert.equal(wave.widthMm,4);assert.equal(wave.heightMm,.8,'giữ tỷ lệ SVG');const R=Math.hypot(...g1.surfaceMm);assert.ok(R>9&&R<16,'bán kính bề mặt '+R);assert.equal(meta.requested.widthMm,3.5);
+  assert.equal(meta.schema,'memora.ring.v2');assert.equal(meta.placements.length,4,'không khắc chồng');assert.equal(g1.stoneId,'SAPPHIRE');const wave=meta.placements.find(p=>p.type==='SOUNDWAVE');assert.equal(wave.widthMm,4);assert.equal(wave.heightMm,.8,'giữ tỷ lệ SVG');const R=Math.hypot(...g1.surfaceMm);assert.ok(R>9&&R<16,'bán kính bề mặt '+R);assert.equal(meta.requested.widthMm,4);
   const bin=out.subarray(28+out.readUInt32LE(12)),parent=j.nodes.find(n=>n.name==='RING_MODEL'),ks=(parent.scale||[1])[0]*1000,ts=(parent.translation||[0,0,0]).map(v=>v*1000);
   for(const n of j.nodes.filter(n=>/^ENGRAVING/.test(n.name))){const a=j.accessors[j.meshes[n.mesh].primitives[0].attributes.POSITION],v=j.bufferViews[a.bufferView],o=(v.byteOffset||0)+(a.byteOffset||0),st=v.byteStride||12;let far=0;for(let i=0;i<a.count;i++){const p=[0,4,8].map((c,k)=>bin.readFloatLE(o+i*st+c)*ks+ts[k]);far=Math.max(far,Math.hypot(p[0],p[1]));}const at=Math.hypot(...meta.placements.find(p=>p.node===n.name).surfaceMm.slice(0,2));console.log(' ',n.name,'điểm khắc r='+at.toFixed(2),'xa nhất r='+far.toFixed(2));assert.ok(far<at+.6,n.name+' tràn khỏi mặt trong');}
   // vị trí trong GLB (mét) phải trùng JSON (mm)
