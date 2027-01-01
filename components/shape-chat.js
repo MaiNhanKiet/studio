@@ -3,12 +3,31 @@
 // (/api/ring-design -> POST /v1/ring-design/analyze, Claude) asks what is missing with suggested
 // options, and when READY the English shape description fills the "Tự mô tả" text.
 // Material, stones and sizes stay on the Concept controls below. Model text is rendered as text.
+// A picture (jpg/png, at most 7 MB) is sent with every message while the chat has one, as the
+// backend does; it is also handed to the Concept step as the reference image.
 import {useEffect, useRef, useState} from 'react';
-import {MessageSquareText, Send, RotateCcw, Check, Loader2, TriangleAlert} from 'lucide-react';
+import {MessageSquareText, Send, RotateCcw, Check, Loader2, TriangleAlert, ImagePlus, X} from 'lucide-react';
 import {Button, Disclosure, cn} from './studio-ui';
 
 const STORE = 'memora-shape-chat';
+const PICTURE_STORE = 'memora-shape-chat-picture';
 const EMPTY = {history: [], spec: null, turns: []};
+const PICTURE_BYTES = 7 * 1024 * 1024; // the backend refuses a bigger one in the chat
+const PICTURE_SENT = '(Đã gửi ảnh)';
+
+function readPicture(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Không đọc được ảnh.'));
+    reader.readAsDataURL(file);
+  });
+}
+/** `data:image/png;base64,...` -> the `image` field of the analyzer. */
+function imageField(url) {
+  const m = /^data:(image\/(?:jpeg|png));base64,(.+)$/.exec(url || '');
+  return m ? {mediaType: m[1], data: m[2]} : undefined;
+}
 
 function load() {
   try { return {...EMPTY, ...JSON.parse(sessionStorage.getItem(STORE) || '{}')}; } catch { return EMPTY; }
@@ -62,8 +81,10 @@ function BotTurn({data, last, disabled, onAnswer, onCustom, onApply, applied}) {
   </div>;
 }
 
-export default function ShapeChat({disabled, onApply}) {
+export default function ShapeChat({disabled, onApply, onPicture}) {
   const [chat, setChat] = useState(EMPTY);
+  const [picture, setPicture] = useState(null); // data URL
+  const fileRef = useRef(null);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -71,25 +92,32 @@ export default function ShapeChat({disabled, onApply}) {
   const [applied, setApplied] = useState(false);
   const logRef = useRef(null);
 
-  useEffect(() => { setChat(load()); }, []);
+  useEffect(() => { setChat(load()); try { setPicture(sessionStorage.getItem(PICTURE_STORE)); } catch {} }, []);
   useEffect(() => { try { sessionStorage.setItem(STORE, JSON.stringify(chat)); } catch {} }, [chat]);
+  // A big picture may not fit in sessionStorage: then it is only kept until the page reloads.
+  useEffect(() => {
+    try { if (picture) sessionStorage.setItem(PICTURE_STORE, picture); else sessionStorage.removeItem(PICTURE_STORE); } catch {}
+    onPicture?.(picture);
+  }, [picture]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { logRef.current?.scrollTo({top: logRef.current.scrollHeight, behavior: 'smooth'}); }, [chat, busy]);
   useEffect(() => {
     fetch('/api/ring-design').then(r => r.json()).then(setHealth).catch(() => setHealth({lightrag: 'OFFLINE'}));
   }, []);
 
-  async function send(payload, shown) {
+  async function send(payload, shown, newPicture) {
     if (busy) return;
+    const image = imageField(newPicture ?? picture);
     setBusy(true); setError(''); setApplied(false);
-    setChat(c => ({...c, turns: [...c.turns, {role: 'user', text: shown}]}));
+    setChat(c => ({...c, turns: [...c.turns, {role: 'user', text: shown, picture: newPicture || undefined}]}));
     try {
       const res = await fetch('/api/ring-design', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({...payload, history: chat.history.slice(-12), spec: chat.spec, language: 'vi'}),
+        body: JSON.stringify({...payload, ...(image ? {image} : {}), history: chat.history.slice(-12), spec: chat.spec, language: 'vi'}),
       });
       const json = await res.json();
       if (!res.ok) throw new Error((json.code ? json.code + ': ' : '') + (json.message || 'HTTP ' + res.status));
       const data = json.data;
+      if (newPicture) setPicture(newPicture);
       setChat(c => ({
         spec: data.spec,
         history: [...c.history, {role: 'user', content: shown.slice(0, 4000)}, {role: 'assistant', content: data.reply.slice(0, 4000)}],
@@ -103,6 +131,15 @@ export default function ShapeChat({disabled, onApply}) {
   }
 
   function submit() { const t = text.trim(); if (!t) return; setText(''); send({message: t}, t); }
+  async function pick(file) {
+    if (!file) return;
+    if (!['image/jpeg', 'image/png'].includes(file.type)) { setError('Chỉ nhận ảnh JPG hoặc PNG.'); return; }
+    if (file.size > PICTURE_BYTES) { setError('Ảnh lớn hơn 7 MB, bạn chọn ảnh nhỏ hơn nhé.'); return; }
+    let url;
+    try { url = await readPicture(file); } catch (e) { setError(e.message); return; }
+    const t = text.trim(); setText('');
+    send(t ? {message: t} : {}, [PICTURE_SENT, t].filter(Boolean).join('\n'), url);
+  }
   function apply(data) { onApply(data); setApplied(true); }
   const off = disabled || busy;
   const lastBot = chat.turns.map(t => t.role).lastIndexOf('bot');
@@ -115,24 +152,35 @@ export default function ShapeChat({disabled, onApply}) {
         <span title={health ? 'LightRAG ' + health.lightrag + (health.secretLoaded ? '' : ', thiếu secret') : ''}
           className={cn('h-2 w-2 rounded-full', health === null ? 'bg-stone-300' : healthOk ? 'bg-emerald-500' : 'bg-red-500')}/>
         <Button size="sm" variant="ghost" disabled={busy || !chat.turns.length}
-          onClick={() => { setChat(EMPTY); setError(''); setApplied(false); }}><RotateCcw size={14}/>Mới</Button>
+          onClick={() => { setChat(EMPTY); setPicture(null); setError(''); setApplied(false); }}><RotateCcw size={14}/>Mới</Button>
       </div>
     </div>
-    <p className="su-help">Chỉ mô tả hình dáng phôi (hình gì, nằm ở đâu, phong cách). Chất liệu, đá và kích thước chọn ở bên dưới.</p>
+    <p className="su-help">Chỉ mô tả hình dáng phôi (hình gì, nằm ở đâu, phong cách), hoặc gửi ảnh mẫu. Chất liệu, đá và kích thước chọn ở bên dưới.</p>
     <div ref={logRef} className="flex max-h-[420px] min-h-[120px] flex-col gap-2 overflow-y-auto rounded-lg bg-stone-50 p-2.5" aria-live="polite">
       {!chat.turns.length && <p className="m-auto text-center text-xs text-stone-400">Ví dụ: "Tôi muốn nhẫn hình con cá"</p>}
       {chat.turns.map((t, i) => t.role === 'user'
-        ? <div key={i} className="self-end max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-teal px-3 py-2 text-sm text-white">{t.text}</div>
+        ? <div key={i} className="self-end max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-teal px-3 py-2 text-sm text-white">
+            {t.picture && <img src={t.picture} alt="Ảnh mẫu đã gửi" className="mb-1.5 max-h-32 rounded-lg bg-white object-contain"/>}
+            {t.text}</div>
         : <BotTurn key={i} data={t.data} last={i === lastBot} disabled={off} applied={applied}
             onAnswer={answers => send({answers}, answers.map(a => a.label).join(', '))}
             onCustom={m => send({message: m}, m)} onApply={apply}/>)}
-      {busy && <div className="flex items-center gap-2 self-start text-xs text-stone-500"><Loader2 size={14} className="animate-spin"/>Đang phân tích…</div>}
+      {busy && <div className="flex items-center gap-2 self-start text-xs text-stone-500"><Loader2 size={14} className="animate-spin"/>{picture || chat.turns.at(-1)?.picture ? 'Đang xem ảnh và phân tích…' : 'Đang phân tích…'}</div>}
     </div>
     {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
+    {picture && <div className="flex items-center gap-2 rounded-lg border border-stone-200 bg-stone-50 p-1.5">
+      <img src={picture} alt="Ảnh mẫu AI đang xem" className="h-12 w-12 rounded-md bg-white object-contain"/>
+      <p className="flex-1 text-xs text-stone-600">AI đọc dáng nhẫn từ ảnh này ở mỗi tin nhắn (bỏ qua màu, đá, chữ). Ảnh cũng là ảnh tham chiếu khi tạo concept.</p>
+      <Button size="sm" variant="ghost" aria-label="Bỏ ảnh mẫu" disabled={busy} onClick={() => setPicture(null)}><X size={14}/></Button>
+    </div>}
     <div className="flex gap-2">
       <textarea aria-label="Tin nhắn mô tả hình dáng" rows={2} className="field resize-none text-sm" value={text} disabled={off}
         placeholder="Mô tả hình dáng nhẫn…" onChange={e => setText(e.target.value)}
         onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } }}/>
+      <input ref={fileRef} type="file" accept="image/jpeg,image/png" className="hidden"
+        onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; pick(f); }}/>
+      <Button variant="outline" aria-label={picture ? 'Đổi ảnh mẫu' : 'Gửi ảnh mẫu'} title={picture ? 'Đổi ảnh mẫu' : 'Gửi ảnh mẫu (JPG/PNG, tối đa 7 MB)'}
+        disabled={off} onClick={() => fileRef.current?.click()}><ImagePlus size={16}/></Button>
       <Button variant="primary" aria-label="Gửi" disabled={off || !text.trim()} onClick={submit}><Send size={16}/></Button>
     </div>
   </div>;

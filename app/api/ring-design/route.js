@@ -10,8 +10,10 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const BASE = (process.env.LIGHTRAG_URL || 'http://127.0.0.1:8020').replace(/\/+$/, '');
-const MAX_BODY = 64 * 1024;
-const TIMEOUT_MS = 20_000; // the service cuts off at RING_DESIGN_TIMEOUT_SECONDS (10 s)
+// A picture (at most 10 MB of base64) goes with every message while the chat has one.
+const MAX_BODY = 11 * 1024 * 1024;
+// The service cuts off at 10 s, 20 s with a picture, and may ask Claude twice.
+const TIMEOUT_MS = 45_000;
 
 function secret() {
   const fromEnv = (process.env.LIGHTRAG_SHARED_SECRET || '').trim();

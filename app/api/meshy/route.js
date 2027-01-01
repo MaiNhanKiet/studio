@@ -79,6 +79,8 @@ export async function POST(req){
   const nonce=nonceFor(b);
   if(b.kind==='concept'){
    if(!images.has(b.model))fail('Model ảnh không hỗ trợ.');
+   // With the picture of the shape chat as reference (same as the backend's referenceAssetId).
+   if(b.reference)return NextResponse.json(await create(req,'/image-to-image',{ai_model:b.model,prompt:promptFor(b),background:'transparent',aspect_ratio:'1:1',reference_image_urls:[await resolveImage(req,b.reference)]},{kind:'concept',model:b.model,prompt:promptFor(b),reference:hash(String(b.reference.data||JSON.stringify(b.reference)))},nonce));
    return NextResponse.json(await create(req,'/text-to-image',{ai_model:b.model,prompt:promptFor(b),background:'transparent',aspect_ratio:'1:1'},undefined,nonce));
   }
   if(['reimage','views','angle'].includes(b.kind)){

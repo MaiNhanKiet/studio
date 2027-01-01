@@ -28,6 +28,7 @@ export default function DesignStudio(){
  const confirmRef=useRef(null),imageInput=useRef(null),glbInput=useRef(null),conceptCanvas=useRef(null),modelCanvas=useRef(null),lastStep=useRef('concept');
  const [key,setKey]=useState(''),[showKey,setShowKey]=useState(false),[configured,setConfigured]=useState(false),[checking,setChecking]=useState(false),[balance,setBalance]=useState(null);
  const [viewRetry,setViewRetry]=useState(null);// lần tạo góc nhìn bị lỗi: {kind,angle,sourceId,prompt,error}
+ const [chatReference,setChatReference]=useState(null);// ảnh mẫu của chat hình dáng: {data, on}
  const [brief,setBrief]=useState(DEFAULT_BRIEF),[models,setModels]=useState([]),[modelBrief,setModelBrief]=useState(null),[ready,setReady]=useState(false),[meshCheck,setMeshCheck]=useState(null),[imageModel,setImageModel]=useState('nano-banana-2-lite'),[model,setModel]=useState('meshy-t2'),[polycount,setPolycount]=useState(10000),[texture,setTexture]=useState(false);
  const [pendingKind,setPendingKind]=useState(null),[viewSets,setViewSets]=useState({}),[reconstruction,setReconstruction]=useState('multi'),[multiModel,setMultiModel]=useState('meshy-7.5'),[multiPoly,setMultiPoly]=useState(30000),[remesh,setRemesh]=useState(true),[editPrompt,setEditPrompt]=useState('Refine this ring into a clean jewelry product render. Preserve the exact shape, proportions, material and ornamentation.');
  const [concepts,setConcepts]=useState([]),[selected,setSelected]=useState(''),[task,setTask]=useState(null),[history,setHistory]=useState([]),[creating,setCreating]=useState(false),[fetching,setFetching]=useState(false),[error,setError]=useState(''),[status,setStatus]=useState('');
@@ -156,7 +157,7 @@ export default function DesignStudio(){
  }
  function generateConcept(){
   if(!briefReady(brief)){setError('Mô tả mẫu nhẫn trước.');return;}
-  const b=cleanBrief(brief);setBrief(b);create({kind:'concept',model:imageModel,prompt:buildPrompt(b),requestId:crypto.randomUUID()},imageCost,'Tạo ảnh concept',{brief:b});
+  const b=cleanBrief(brief);setBrief(b);const ref=chatReference?.on?{reference:{data:chatReference.data}}:{};create({kind:'concept',model:imageModel,prompt:buildPrompt(b),requestId:crypto.randomUUID(),...ref},imageCost,ref.reference?'Tạo ảnh concept từ ảnh mẫu':'Tạo ảnh concept',{brief:b,fromPicture:!!ref.reference});
  }
  async function regenerateConcept(){
    if(!chosen||!editPrompt.trim())return;
@@ -254,7 +255,7 @@ export default function DesignStudio(){
  {!task&&busy&&!inlineBusy&&<Busy>Đang xử lý yêu cầu…</Busy>}</div>
  <Tabs.Content value="concept" className="mt-5">
  <div className="studio-workspace"><section className="studio-control"><div><Pill tone="success"><Sparkles size={13}/>Bước 1 / 4</Pill><h2 className="mt-3 text-xl font-bold">Tạo ảnh concept</h2><p className="mt-1 muted">Chọn mẫu, chất liệu, đá và kích thước. Tạo bao nhiêu lần cũng được, ảnh nào cũng được lưu.</p></div>
- <BriefPanel brief={brief} onChange={setBrief} disabled={busy}/>
+ <BriefPanel brief={brief} onChange={setBrief} disabled={busy} reference={chatReference} onReference={setChatReference}/>
  <Disclosure title={<><SlidersHorizontal size={16}/>Thiết lập AI nâng cao</>}><Field label="Model tạo ảnh"><select className="field" value={imageModel} onChange={e=>setImageModel(e.target.value)}>{imageModels.map(([id,n,c])=><option key={id} value={id}>{n} · {c} credits</option>)}</select></Field></Disclosure>
  <div className="border-t pt-4"><div className="mb-3 flex justify-between text-sm"><span className="text-stone-500">Chi phí dự kiến</span><b>{imageCost} credits</b></div><Button variant="primary" className="w-full" disabled={busy||!briefReady(brief)} onClick={generateConcept}>{busy?<Loader2 size={17} className="animate-spin"/>:<WandSparkles size={17}/>}Tạo ảnh concept</Button><Button variant="ghost" className="mt-2 w-full" onClick={chooseFile} disabled={busy}><Upload size={15}/>Hoặc dùng ảnh có sẵn</Button></div></section>
  <section className="studio-stage space-y-4"><div className="flex items-center justify-between"><div><h2 className="font-bold">Các lần tạo ảnh</h2><p className="su-help">Chọn một ảnh để tạo các góc nhìn và dựng 3D.</p></div><Pill><Save size={13}/>{concepts.length} ảnh đã lưu</Pill></div>
