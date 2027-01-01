@@ -3,10 +3,10 @@
 // (/api/ring-design -> POST /v1/ring-design/analyze, Claude) asks what is missing with suggested
 // options, and when READY the English shape description fills the "Tự mô tả" text.
 // Material, stones and sizes stay on the Concept controls below. Model text is rendered as text.
-// Up to 3 pictures (jpg/png, at most 5 MB each) wait in a tray under the input, each with a role
-// chip: "Hình trên nhẫn" (MOTIF: becomes the motif, and the Concept step's reference image) or
-// "Tham khảo mẫu" (REFERENCE, default: ideas only). All of them go with every message, as the
-// backend does; a change to the tray can be sent without text.
+// Up to 3 pictures (any image, sent as resized JPEG) wait in a tray under the input, each with a
+// role chip: "Hình trên nhẫn" (MOTIF: the thing becomes the motif) or "Tham khảo mẫu" (REFERENCE,
+// default: a ring design to follow). Both are the Concept step's reference images. All of them go
+// with every message, as the backend does; a change to the tray can be sent without text.
 import {useEffect, useRef, useState} from 'react';
 import {MessageSquareText, Send, RotateCcw, Check, Loader2, TriangleAlert, ImagePlus, X} from 'lucide-react';
 import {Button, Disclosure, cn} from './studio-ui';
@@ -120,8 +120,10 @@ export default function ShapeChat({disabled, onApply, onPicture}) {
   // Big pictures may not fit in sessionStorage: then they are only kept until the page reloads.
   useEffect(() => {
     try { sessionStorage.setItem(PICTURE_STORE, JSON.stringify(pictures)); } catch { try { sessionStorage.removeItem(PICTURE_STORE); } catch {} }
-    onPicture?.(pictures.filter(p => p.role === 'MOTIF').map(p => p.url));
-  }, [pictures]); // eslint-disable-line react-hooks/exhaustive-deps
+    // References of the concept: MOTIF first, then the ring designs to follow; never a red one.
+    const usable = pictures.filter(p => !unusable[p.id]);
+    onPicture?.([...usable.filter(p => p.role === 'MOTIF'), ...usable.filter(p => p.role !== 'MOTIF')].map(p => p.url));
+  }, [pictures, unusable]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { logRef.current?.scrollTo({top: logRef.current.scrollHeight, behavior: 'smooth'}); }, [chat, busy]);
   useEffect(() => {
     fetch('/api/ring-design').then(r => r.json()).then(setHealth).catch(() => setHealth({lightrag: 'OFFLINE'}));
@@ -216,7 +218,7 @@ export default function ShapeChat({disabled, onApply, onPicture}) {
         </div>
         <Button size="sm" variant="ghost" aria-label={'Bỏ ảnh ' + (i + 1)} disabled={busy} onClick={() => changeTray(pictures.filter(x => x.id !== p.id))}><X size={14}/></Button>
       </div>)}
-      <p className="su-help">"Hình trên nhẫn": lấy vật trong ảnh làm hình (logo, ảnh được cách điệu), dùng làm ảnh tham chiếu khi tạo concept. "Tham khảo mẫu": AI chỉ lấy ý. AI bỏ qua màu, đá, chữ.{dirty ? ' Bấm Gửi để AI xem thay đổi.' : ''}</p>
+      <p className="su-help">"Hình trên nhẫn": lấy vật trong ảnh làm hình trang trí (logo, ảnh được cách điệu). "Tham khảo mẫu": mẫu nhẫn để làm theo (dáng bản, hoa văn, khoét rỗng). Cả hai đều là ảnh tham chiếu khi tạo concept. AI bỏ qua màu, đá, chữ.{dirty ? ' Bấm Gửi để AI xem thay đổi.' : ''}</p>
     </div>}
     <div className="flex gap-2">
       <textarea aria-label="Tin nhắn mô tả hình dáng" rows={2} className="field resize-none text-sm" value={text} disabled={off}
