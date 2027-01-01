@@ -25,7 +25,14 @@ const find=(list,id)=>list.find(x=>x[0]===id)||list[0];
 const num=(v,[min,max],d)=>{const n=Number(v);return Number.isFinite(n)&&n>0?Math.min(max,Math.max(min,n)):d;};
 export function cleanBrief(b){const c={...DEFAULT_BRIEF,...b};for(const k of Object.keys(LIMITS))c[k]=Math.round(num(c[k],LIMITS[k],DEFAULT_BRIEF[k])*10)/10;return c;}
 export function briefReady(b){return b.style!=='custom'||!!b.text.trim();}
+// "Làm giống ảnh mẫu": the chat's pictures go with the prompt, and the prompt only says to remake
+// that ring cleanly: no AI description and no forced sizes (the proportions are those of the photo).
+export const COPY_TEXT='(Làm giống ảnh mẫu)';
+const COPY_PROMPT='Recreate exactly the ring shown in the reference image(s): the same overall shape, band profile, width, proportions, pattern, openwork, twists and motifs. '
+ +'Single-material metal ring in polished 925 sterling silver. Bare metal only: remove every gemstone, no stone settings, no prongs, no empty bezels or holes. '
+ +'One complete ring, clear round finger hole, three-quarter product view, clean continuous geometry, centered, isolated on a plain background. No text, hands, pedestal, box or other objects.';
 export function buildPrompt(raw){
+ if(raw?.copy)return COPY_PROMPT;
  const b=cleanBrief(raw),style=find(STYLES,b.style)[2],pct=v=>Math.round(v/b.innerMm*100)+'%';
  const stones=hasStones(b)?'Stones: '+find(LAYOUTS,b.layout)[2].replace('{s}',b.cut+'-cut '+stoneOf(b.stone).prompt)+', about '+b.stoneMm+' mm each, in a neat prong setting. ':'Bare metal only: no gemstones, no stone settings. ';
  const tail='Metal: '+find(FINISHES,b.finish)[2]+' '+find(METALS,b.metal)[3]+'. '+stones

@@ -158,7 +158,8 @@ export default function DesignStudio(){
  function generateConcept(){
   if(!brief.text.trim()){setError('Chat mô tả hình dáng tới khi có "Mẫu phôi nhẫn", rồi bấm "Dùng mô tả này cho ảnh concept".');return;}
   // Only the chat's shape: material, stones and sizes are chosen on the GLB (step 4).
-  const b=cleanBrief({...DEFAULT_BRIEF,style:'custom',text:brief.text});setBrief(b);const ref=chatReference?.on&&chatReference.items.length?{references:chatReference.items.map(data=>({data}))}:{};create({kind:'concept',model:imageModel,prompt:buildPrompt(b),requestId:crypto.randomUUID(),...ref},imageCost,ref.references?'Tạo ảnh concept từ ảnh mẫu':'Tạo ảnh concept',{brief:b,fromPicture:!!ref.references});
+  const b=cleanBrief({...DEFAULT_BRIEF,style:'custom',text:brief.text,copy:!!brief.copy});setBrief(b);
+  if(b.copy&&!(chatReference?.on&&chatReference.items.length)){setError('"Làm giống ảnh mẫu" cần ảnh mẫu trong chat và ô dùng ảnh tham chiếu đang bật.');return;}const ref=chatReference?.on&&chatReference.items.length?{references:chatReference.items.map(data=>({data}))}:{};create({kind:'concept',model:imageModel,prompt:buildPrompt(b),requestId:crypto.randomUUID(),...ref},imageCost,ref.references?'Tạo ảnh concept từ ảnh mẫu':'Tạo ảnh concept',{brief:b,fromPicture:!!ref.references});
  }
  async function regenerateConcept(){
    if(!chosen||!editPrompt.trim())return;

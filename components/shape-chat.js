@@ -78,7 +78,7 @@ function Questions({questions, disabled, onAnswer, onCustom}) {
   </div>;
 }
 
-function BotTurn({data, last, disabled, onAnswer, onCustom, onApply, applied}) {
+function BotTurn({data, last, disabled, onAnswer, onCustom, onApply, applied, canCopy, onCopy}) {
   const parts = data.reply.split('\n\n');
   const extra = data.multiMaterial ? parts[1] : null; // the one-material sentence
   return <div className="self-start max-w-full rounded-2xl rounded-bl-md bg-stone-100 px-3 py-2.5 text-sm">
@@ -95,14 +95,18 @@ function BotTurn({data, last, disabled, onAnswer, onCustom, onApply, applied}) {
         <p className="whitespace-pre-wrap break-words rounded-lg bg-stone-50 p-2 text-xs text-stone-600">{data.shapePrompt}</p>
       </Disclosure>
       {last && <Button variant="primary" size="sm" className="mt-2 w-full" disabled={disabled} onClick={() => onApply(data)}>
-        {applied ? <><Check size={15}/>Đã dùng mô tả này</> : 'Dùng mô tả này cho ảnh concept'}
+        {applied === 'text' ? <><Check size={15}/>Đã dùng mô tả này</> : 'Dùng mô tả này cho ảnh concept'}
       </Button>}
+      {last && canCopy && <Button variant="outline" size="sm" className="mt-1.5 w-full" disabled={disabled} onClick={onCopy}>
+        {applied === 'copy' ? <><Check size={15}/>Sẽ làm giống ảnh mẫu</> : 'Làm giống ảnh mẫu'}
+      </Button>}
+      {last && canCopy && <p className="su-help mt-1">"Làm giống ảnh mẫu": gửi ảnh mẫu kèm lời dặn giữ nguyên dáng và tỉ lệ, chỉ bỏ đá, nền, tay; không dùng mô tả của AI.</p>}
       {last && <p className="su-help mt-1">Muốn đổi gì cứ nhắn tiếp; phần "(mặc định)" cũng đổi được.</p>}
     </div>}
   </div>;
 }
 
-export default function ShapeChat({disabled, onApply, onPicture}) {
+export default function ShapeChat({disabled, onApply, onCopy, onPicture}) {
   const [chat, setChat] = useState(EMPTY);
   const [pictures, setPictures] = useState([]); // [{id, url, role}]
   const [dirty, setDirty] = useState(false); // the tray changed since the last message
@@ -178,7 +182,9 @@ export default function ShapeChat({disabled, onApply, onPicture}) {
     if (added.length) { setPictures(p => [...p, ...added]); setDirty(true); }
   }
   const changeTray = next => { setPictures(next); setDirty(true); };
-  function apply(data) { onApply(data); setApplied(true); }
+  function apply(data) { onApply(data); setApplied('text'); }
+  function copy() { onCopy?.(); setApplied('copy'); }
+  const canCopy = !!onCopy && pictures.some(p => !unusable[p.id]);
   const off = disabled || busy;
   const lastBot = chat.turns.map(t => t.role).lastIndexOf('bot');
   const healthOk = health?.lightrag === 'UP' && health?.secretLoaded;
@@ -203,7 +209,7 @@ export default function ShapeChat({disabled, onApply, onPicture}) {
             {t.text}</div>
         : <BotTurn key={i} data={t.data} last={i === lastBot} disabled={off} applied={applied}
             onAnswer={answers => send({answers}, answers.map(a => a.label).join(', '))}
-            onCustom={m => send({message: m}, m)} onApply={apply}/>)}
+            onCustom={m => send({message: m}, m)} onApply={apply} canCopy={canCopy} onCopy={copy}/>)}
       {busy && <div className="flex items-center gap-2 self-start text-xs text-stone-500"><Loader2 size={14} className="animate-spin"/>{pictures.length ? 'Đang xem ảnh và phân tích…' : 'Đang phân tích…'}</div>}
     </div>
     {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
