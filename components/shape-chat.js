@@ -18,6 +18,8 @@ const MAX_PICTURES = 3;
 const PICTURE_BYTES = 5 * 1024 * 1024; // the backend refuses a bigger one in the chat
 const ROLES = [['MOTIF', 'Hình trên nhẫn'], ['REFERENCE', 'Tham khảo mẫu']];
 const roleName = role => (ROLES.find(r => r[0] === role) || ROLES[1])[1];
+// The AI keeps a picture that gives nothing for the shape; the tray marks it (Kiệt, 2027-01-01).
+const UNUSABLE = {TEXT_OR_DOCUMENT: 'ảnh chủ yếu là chữ hoặc giấy tờ', UNCLEAR: 'ảnh mờ hoặc quá tối', NO_SHAPE: 'không có vật hay hình dáng dùng được'};
 
 function readPicture(file) {
   return new Promise((resolve, reject) => {
@@ -92,6 +94,7 @@ export default function ShapeChat({disabled, onApply, onPicture}) {
   const [chat, setChat] = useState(EMPTY);
   const [pictures, setPictures] = useState([]); // [{id, url, role}]
   const [dirty, setDirty] = useState(false); // the tray changed since the last message
+  const [unusable, setUnusable] = useState({}); // picture id -> reason, from the last answer
   const fileRef = useRef(null);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -114,7 +117,8 @@ export default function ShapeChat({disabled, onApply, onPicture}) {
 
   async function send(payload, shown) {
     if (busy) return;
-    const images = pictures.map(imageField).filter(Boolean);
+    // A picture the AI found unusable stays in the tray, marked red, but is not sent any more.
+    const sent = pictures.filter(p => imageField(p) && !unusable[p.id]), images = sent.map(imageField);
     // A turn that brings a change of the tray shows it, and says it in the history.
     const tray = dirty ? (pictures.length ? '(Ảnh: ' + pictures.map((p, i) => (i + 1) + ' ' + roleName(p.role)).join(', ') + ')' : '(Đã bỏ hết ảnh)') : '';
     shown = [tray, shown].filter(Boolean).join('\n');
@@ -126,9 +130,11 @@ export default function ShapeChat({disabled, onApply, onPicture}) {
         body: JSON.stringify({...payload, ...(images.length ? {images} : {}), history: chat.history.slice(-12), spec: chat.spec, language: 'vi'}),
       });
       const json = await res.json();
-      if (!res.ok) throw new Error((json.code ? json.code + ': ' : '') + (json.message || 'HTTP ' + res.status));
+      if (!res.ok) throw new Error((json.code ? json.code + ': ' : '') + (json.message || 'HTTP ' + res.status)
+        + (res.status === 422 && sent.length ? ' Có thể do ảnh trong khay: bạn thử bỏ ảnh rồi gửi lại.' : ''));
       const data = json.data;
       setDirty(false);
+      setUnusable(old => ({...old, ...Object.fromEntries((data.unusablePictures || []).filter(u => sent[u.picture - 1]).map(u => [sent[u.picture - 1].id, u.reason]))}));
       setChat(c => ({
         spec: data.spec,
         history: [...c.history, {role: 'user', content: shown.slice(0, 4000)}, {role: 'assistant', content: data.reply.slice(0, 4000)}],
@@ -169,7 +175,7 @@ export default function ShapeChat({disabled, onApply, onPicture}) {
         <span title={health ? 'LightRAG ' + health.lightrag + (health.secretLoaded ? '' : ', thiếu secret') : ''}
           className={cn('h-2 w-2 rounded-full', health === null ? 'bg-stone-300' : healthOk ? 'bg-emerald-500' : 'bg-red-500')}/>
         <Button size="sm" variant="ghost" disabled={busy || !chat.turns.length}
-          onClick={() => { setChat(EMPTY); setPictures([]); setDirty(false); setError(''); setApplied(false); }}><RotateCcw size={14}/>Mới</Button>
+          onClick={() => { setChat(EMPTY); setPictures([]); setDirty(false); setUnusable({}); setError(''); setApplied(false); }}><RotateCcw size={14}/>Mới</Button>
       </div>
     </div>
     <p className="su-help">Chỉ mô tả hình dáng phôi (hình gì, nằm ở đâu, phong cách), hoặc gửi tối đa 3 ảnh mẫu. Chất liệu, đá và kích thước chọn ở bước 4 sau khi có GLB.</p>
@@ -188,11 +194,12 @@ export default function ShapeChat({disabled, onApply, onPicture}) {
     {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
     {!!pictures.length && <div className="space-y-1.5 rounded-lg border border-stone-200 bg-stone-50 p-2">
       {pictures.map((p, i) => <div key={p.id} className="flex items-center gap-2">
-        <img src={p.url} alt={'Ảnh mẫu ' + (i + 1)} className="h-12 w-12 shrink-0 rounded-md bg-white object-contain"/>
-        <div className="flex flex-1 flex-wrap gap-1" role="group" aria-label={'Ảnh ' + (i + 1) + ' dùng để'}>
+        <img src={p.url} alt={'Ảnh mẫu ' + (i + 1)} className={cn('h-12 w-12 shrink-0 rounded-md bg-white object-contain', unusable[p.id] && 'opacity-50 ring-2 ring-red-400')}/>
+        <div className="flex flex-1 flex-wrap items-center gap-1" role="group" aria-label={'Ảnh ' + (i + 1) + ' dùng để'}>
           {ROLES.map(([role, name]) => <button key={role} type="button" disabled={busy} aria-pressed={p.role === role}
             onClick={() => p.role !== role && changeTray(pictures.map(x => x.id === p.id ? {...x, role} : x))}
             className="studio-choice !rounded-full !px-2.5 !py-1 text-xs font-semibold">{name}</button>)}
+          {unusable[p.id] && <span className="w-full text-xs font-semibold text-red-600">Không dùng được: {UNUSABLE[unusable[p.id]] || 'không hợp lệ'}. AI không xem ảnh này nữa, bấm X để bỏ.</span>}
         </div>
         <Button size="sm" variant="ghost" aria-label={'Bỏ ảnh ' + (i + 1)} disabled={busy} onClick={() => changeTray(pictures.filter(x => x.id !== p.id))}><X size={14}/></Button>
       </div>)}
