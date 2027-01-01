@@ -29,7 +29,7 @@ const glb=fs.readFileSync(path.join(__dirname,'fixtures','meshy-ring.glb'));
   // 1. Mô tả từ chat đi vào prompt; chất liệu, đá, kích thước không còn ở bước này
   assert.equal(await btn('Tạo ảnh concept').isDisabled(),true,'chưa có mô tả thì chưa tạo được');
   for(const gone of ['Bạc 925','1 viên chính'])assert.equal(await btn(gone).count(),0,'còn nút '+gone);
-  await page.getByLabel('Tin nhắn mô tả hình dáng').fill('nhẫn hai dải xoắn');await btn('Gửi').click();await btn('Dùng mô tả này cho ảnh concept').click();
+  await page.getByLabel('Tin nhắn mô tả hình dáng').fill('nhẫn hai dải xoắn');await btn('Gửi').click();await btn('Dùng mô tả này').click();
   await btn('Xem prompt gửi AI').click();const prompt=await page.getByTestId('final-prompt').textContent();
   for(const x of ['intertwined soft bands','925 sterling silver','Bare metal only','band width 4 mm','inner diameter 18 mm'])assert.ok(prompt.includes(x),'prompt thiếu '+x);assert.ok(prompt.length<=800);
   // 2. Tạo nhiều lần với cùng yêu cầu, mỗi lần là task mới

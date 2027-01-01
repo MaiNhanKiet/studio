@@ -8,7 +8,7 @@
 // default: a ring design to follow). Both are the Concept step's reference images. All of them go
 // with every message, as the backend does; a change to the tray can be sent without text.
 import {useEffect, useRef, useState} from 'react';
-import {MessageSquareText, Send, RotateCcw, Check, Loader2, TriangleAlert, ImagePlus, X} from 'lucide-react';
+import {MessageSquareText, Send, RotateCcw, Check, Loader2, TriangleAlert, ImagePlus, X, Copy, WandSparkles} from 'lucide-react';
 import {Button, Disclosure, cn} from './studio-ui';
 
 const STORE = 'memora-shape-chat';
@@ -78,6 +78,27 @@ function Questions({questions, disabled, onAnswer, onCustom}) {
   </div>;
 }
 
+/**
+ * The two ways out of a READY answer. "Làm giống ảnh mẫu" shows with a usable "Tham khảo mẫu" picture
+ * and comes first, as the main button, when the customer asked to copy it (`copyRequested`).
+ */
+function ReadyActions({data, disabled, applied, canCopy, onApply, onCopy}) {
+  const copyFirst = canCopy && data.copyRequested;
+  const useText = <Button key="text" variant={copyFirst ? 'outline' : 'primary'} size="sm" className="w-full" disabled={disabled} onClick={() => onApply(data)}>
+    {applied === 'text' ? <><Check size={15}/>Đã dùng mô tả này</> : <><WandSparkles size={15}/>Dùng mô tả này</>}
+  </Button>;
+  const copy = canCopy && <Button key="copy" variant={copyFirst ? 'primary' : 'outline'} size="sm" className="w-full" disabled={disabled} onClick={onCopy}>
+    {applied === 'copy' ? <><Check size={15}/>Sẽ làm giống ảnh mẫu</> : <><Copy size={15}/>Làm giống ảnh mẫu</>}
+  </Button>;
+  return <div className="mt-3 space-y-1.5">
+    {copyFirst ? [copy, useText] : [useText, copy]}
+    <p className="su-help pt-0.5">
+      {canCopy && (copyFirst ? 'Bạn muốn làm giống ảnh: ' : '"Làm giống ảnh mẫu": ') + 'gửi ảnh mẫu kèm lời dặn giữ nguyên dáng, chỉ bỏ đá, nền, tay. '}
+      Muốn đổi gì cứ nhắn tiếp, phần "(mặc định)" cũng đổi được.
+    </p>
+  </div>;
+}
+
 function BotTurn({data, last, disabled, onAnswer, onCustom, onApply, applied, canCopy, onCopy}) {
   const parts = data.reply.split('\n\n');
   const extra = data.multiMaterial ? parts[1] : null; // the one-material sentence
@@ -94,14 +115,7 @@ function BotTurn({data, last, disabled, onAnswer, onCustom, onApply, applied, ca
       <Disclosure title="Mô tả hình dáng gửi AI (tiếng Anh)">
         <p className="whitespace-pre-wrap break-words rounded-lg bg-stone-50 p-2 text-xs text-stone-600">{data.shapePrompt}</p>
       </Disclosure>
-      {last && <Button variant="primary" size="sm" className="mt-2 w-full" disabled={disabled} onClick={() => onApply(data)}>
-        {applied === 'text' ? <><Check size={15}/>Đã dùng mô tả này</> : 'Dùng mô tả này cho ảnh concept'}
-      </Button>}
-      {last && canCopy && <Button variant="outline" size="sm" className="mt-1.5 w-full" disabled={disabled} onClick={onCopy}>
-        {applied === 'copy' ? <><Check size={15}/>Sẽ làm giống ảnh mẫu</> : 'Làm giống ảnh mẫu'}
-      </Button>}
-      {last && canCopy && <p className="su-help mt-1">"Làm giống ảnh mẫu": gửi ảnh mẫu kèm lời dặn giữ nguyên dáng và tỉ lệ, chỉ bỏ đá, nền, tay; không dùng mô tả của AI.</p>}
-      {last && <p className="su-help mt-1">Muốn đổi gì cứ nhắn tiếp; phần "(mặc định)" cũng đổi được.</p>}
+      {last && <ReadyActions data={data} disabled={disabled} applied={applied} canCopy={canCopy} onApply={onApply} onCopy={onCopy}/>}
     </div>}
   </div>;
 }
@@ -126,7 +140,8 @@ export default function ShapeChat({disabled, onApply, onCopy, onPicture}) {
     try { sessionStorage.setItem(PICTURE_STORE, JSON.stringify(pictures)); } catch { try { sessionStorage.removeItem(PICTURE_STORE); } catch {} }
     // References of the concept: MOTIF first, then the ring designs to follow; never a red one.
     const usable = pictures.filter(p => !unusable[p.id]);
-    onPicture?.([...usable.filter(p => p.role === 'MOTIF'), ...usable.filter(p => p.role !== 'MOTIF')].map(p => p.url));
+    const motif = usable.filter(p => p.role === 'MOTIF').map(p => p.url), models = usable.filter(p => p.role !== 'MOTIF').map(p => p.url);
+    onPicture?.({all: [...motif, ...models], models});
   }, [pictures, unusable]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { logRef.current?.scrollTo({top: logRef.current.scrollHeight, behavior: 'smooth'}); }, [chat, busy]);
   useEffect(() => {
@@ -184,7 +199,8 @@ export default function ShapeChat({disabled, onApply, onCopy, onPicture}) {
   const changeTray = next => { setPictures(next); setDirty(true); };
   function apply(data) { onApply(data); setApplied('text'); }
   function copy() { onCopy?.(); setApplied('copy'); }
-  const canCopy = !!onCopy && pictures.some(p => !unusable[p.id]);
+  // Only a ring design to follow can be copied; a motif picture (a logo, an animal) cannot.
+  const canCopy = !!onCopy && pictures.some(p => p.role !== 'MOTIF' && !unusable[p.id]);
   const off = disabled || busy;
   const lastBot = chat.turns.map(t => t.role).lastIndexOf('bot');
   const healthOk = health?.lightrag === 'UP' && health?.secretLoaded;

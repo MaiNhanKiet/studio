@@ -19,7 +19,7 @@ if(!executablePath)throw Error('No Chromium browser found');
  // Bước concept chỉ còn chat: dùng một mô tả READY giả rồi mới tạo được ảnh.
  await page.evaluate(()=>sessionStorage.clear());
  await page.getByLabel('Tin nhắn mô tả hình dáng').fill('nhẫn trơn');await page.getByRole('button',{name:'Gửi',exact:true}).click();
- await page.getByRole('button',{name:'Dùng mô tả này cho ảnh concept',exact:true}).click();
+ await page.getByRole('button',{name:'Dùng mô tả này',exact:true}).click();
  assert.equal(await page.getByRole('button',{name:'Tạo ảnh concept',exact:true}).evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(18, 109, 98)');
  await page.evaluate(()=>window.scrollTo(0,0));
  await page.screenshot({path:path.join(dir,'01-concept.png'),fullPage:true});

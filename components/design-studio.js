@@ -156,10 +156,12 @@ export default function DesignStudio(){
   try{const d=await api('',{method:'POST',body:JSON.stringify(payload)});const id=d.id||d.result;if(typeof id!=='string')throw new Error('Meshy không trả task ID.');const t={...d,id,status:d.status||'PENDING',kind:payload.kind,uiContext};if(d.reused)setStatus('Dùng lại task đã tạo, không gửi yêu cầu tạo mới.');remember({id,type:t.type||payload.kind,model:payload.model,kind:payload.kind,uiContext,status:t.status,created:Date.now(),label});await onTask(t);}catch(e){setPendingKind(null);setError(e.message);if(['views','angle'].includes(payload.kind)&&uiContext?.sourceId)setViewRetry({kind:payload.kind,angle:uiContext.angle||'',sourceId:uiContext.sourceId,prompt:payload.prompt||'',error:e.message});}finally{setCreating(false);busyRef.current=false;}
  }
  function generateConcept(){
-  if(!brief.text.trim()){setError('Chat mô tả hình dáng tới khi có "Mẫu phôi nhẫn", rồi bấm "Dùng mô tả này cho ảnh concept".');return;}
+  if(!brief.text.trim()){setError('Chat mô tả hình dáng tới khi có "Mẫu phôi nhẫn", rồi bấm "Dùng mô tả này" hoặc "Làm giống ảnh mẫu".');return;}
   // Only the chat's shape: material, stones and sizes are chosen on the GLB (step 4).
   const b=cleanBrief({...DEFAULT_BRIEF,style:'custom',text:brief.text,copy:!!brief.copy});setBrief(b);
-  if(b.copy&&!(chatReference?.on&&chatReference.items.length)){setError('"Làm giống ảnh mẫu" cần ảnh mẫu trong chat và ô dùng ảnh tham chiếu đang bật.');return;}const ref=chatReference?.on&&chatReference.items.length?{references:chatReference.items.map(data=>({data}))}:{};create({kind:'concept',model:imageModel,prompt:buildPrompt(b),requestId:crypto.randomUUID(),...ref},imageCost,ref.references?'Tạo ảnh concept từ ảnh mẫu':'Tạo ảnh concept',{brief:b,fromPicture:!!ref.references});
+  if(b.copy&&!(chatReference?.on&&chatReference.models?.length)){setError('"Làm giống ảnh mẫu" cần ảnh "Tham khảo mẫu" trong chat và ô dùng ảnh tham chiếu đang bật.');return;}// Copying sends only the ring designs to follow; otherwise the motifs first, then the designs.
+  const refItems=b.copy?chatReference?.models||[]:chatReference?.items||[];
+  const ref=chatReference?.on&&refItems.length?{references:refItems.map(data=>({data}))}:{};create({kind:'concept',model:imageModel,prompt:buildPrompt(b),requestId:crypto.randomUUID(),...ref},imageCost,ref.references?'Tạo ảnh concept từ ảnh mẫu':'Tạo ảnh concept',{brief:b,fromPicture:!!ref.references});
  }
  async function regenerateConcept(){
    if(!chosen||!editPrompt.trim())return;
