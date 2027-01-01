@@ -22,13 +22,24 @@ const roleName = role => (ROLES.find(r => r[0] === role) || ROLES[1])[1];
 // The AI keeps a picture that gives nothing for the shape; the tray marks it (Kiệt, 2027-01-01).
 const UNUSABLE = {TEXT_OR_DOCUMENT: 'ảnh chủ yếu là chữ hoặc giấy tờ', UNCLEAR: 'ảnh mờ hoặc quá tối', NO_SHAPE: 'không có vật hay hình dáng dùng được'};
 
-function readPicture(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error('Không đọc được ảnh.'));
-    reader.readAsDataURL(file);
-  });
+// Claude shrinks a picture to about 1568 px on the long side anyway.
+const PICTURE_EDGE = 1568;
+/**
+ * Any picture the browser can open (jpg, png, webp, avif…) -> a real JPEG data URL of at most
+ * PICTURE_EDGE px. A file named .jpg is often a WEBP from the web, which LightRAG refuses (400).
+ */
+async function readPicture(file) {
+  let bitmap;
+  try { bitmap = await createImageBitmap(file); } catch { throw new Error(file.name + ': trình duyệt không mở được ảnh này (HEIC?), bạn chọn ảnh JPG/PNG khác.'); }
+  const scale = Math.min(1, PICTURE_EDGE / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); // transparent logos on white
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close?.();
+  return canvas.toDataURL('image/jpeg', 0.9);
 }
 /** `{url: 'data:image/png;base64,...', role}` -> one of the analyzer's `images`. */
 function imageField({url, role}) {
@@ -157,8 +168,8 @@ export default function ShapeChat({disabled, onApply, onPicture}) {
   async function pick(files) {
     const room = MAX_PICTURES - pictures.length, added = [];
     for (const file of [...files].slice(0, Math.max(0, room))) {
-      if (!['image/jpeg', 'image/png'].includes(file.type)) { setError('Chỉ nhận ảnh JPG hoặc PNG.'); continue; }
-      if (file.size > PICTURE_BYTES) { setError(file.name + ' lớn hơn 5 MB, bạn chọn ảnh nhỏ hơn nhé.'); continue; }
+      if (file.type && !file.type.startsWith('image/')) { setError(file.name + ' không phải ảnh.'); continue; }
+      if (file.size > 4 * PICTURE_BYTES) { setError(file.name + ' lớn hơn 20 MB, bạn chọn ảnh nhỏ hơn nhé.'); continue; }
       try { added.push({id: crypto.randomUUID(), url: await readPicture(file), role: 'REFERENCE'}); } catch (e) { setError(e.message); }
     }
     if (files.length > room) setError('Tối đa ' + MAX_PICTURES + ' ảnh.');
@@ -211,9 +222,9 @@ export default function ShapeChat({disabled, onApply, onPicture}) {
       <textarea aria-label="Tin nhắn mô tả hình dáng" rows={2} className="field resize-none text-sm" value={text} disabled={off}
         placeholder="Mô tả hình dáng nhẫn…" onChange={e => setText(e.target.value)}
         onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } }}/>
-      <input ref={fileRef} type="file" multiple accept="image/jpeg,image/png" className="hidden"
+      <input ref={fileRef} type="file" multiple accept="image/*" className="hidden"
         onChange={e => { const f = [...(e.target.files || [])]; e.target.value = ''; pick(f); }}/>
-      <Button variant="outline" aria-label="Thêm ảnh mẫu" title={'Thêm ảnh mẫu (JPG/PNG, tối đa 5 MB, ' + MAX_PICTURES + ' ảnh)'}
+      <Button variant="outline" aria-label="Thêm ảnh mẫu" title={'Thêm ảnh mẫu (tối đa ' + MAX_PICTURES + ' ảnh; ảnh được chuyển sang JPEG, cạnh dài ' + PICTURE_EDGE + ' px)'}
         disabled={off || pictures.length >= MAX_PICTURES} onClick={() => fileRef.current?.click()}><ImagePlus size={16}/></Button>
       <Button variant="primary" aria-label="Gửi" disabled={off || !(text.trim() || (dirty && (pictures.length || chat.turns.length)))} onClick={submit}><Send size={16}/></Button>
     </div>
