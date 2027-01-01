@@ -13,7 +13,8 @@ import {Button, Disclosure, cn} from './studio-ui';
 
 const STORE = 'memora-shape-chat';
 const PICTURE_STORE = 'memora-shape-chat-pictures';
-const EMPTY = {history: [], spec: null, turns: []};
+// `language`: the one LightRAG decided last; a turn without text (chips, pictures) keeps it.
+const EMPTY = {history: [], spec: null, turns: [], language: 'vi'};
 const MAX_PICTURES = 3;
 const PICTURE_BYTES = 5 * 1024 * 1024; // the backend refuses a bigger one in the chat
 const ROLES = [['MOTIF', 'Hình trên nhẫn'], ['REFERENCE', 'Tham khảo mẫu']];
@@ -127,7 +128,7 @@ export default function ShapeChat({disabled, onApply, onPicture}) {
     try {
       const res = await fetch('/api/ring-design', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({...payload, ...(images.length ? {images} : {}), history: chat.history.slice(-12), spec: chat.spec, language: 'vi'}),
+        body: JSON.stringify({...payload, ...(images.length ? {images} : {}), history: chat.history.slice(-12), spec: chat.spec, language: chat.language || 'vi'}),
       });
       const json = await res.json();
       if (!res.ok) throw new Error((json.code ? json.code + ': ' : '') + (json.message || 'HTTP ' + res.status)
@@ -136,6 +137,7 @@ export default function ShapeChat({disabled, onApply, onPicture}) {
       setDirty(false);
       setUnusable(old => ({...old, ...Object.fromEntries((data.unusablePictures || []).filter(u => sent[u.picture - 1]).map(u => [sent[u.picture - 1].id, u.reason]))}));
       setChat(c => ({
+        language: data.language || c.language,
         spec: data.spec,
         history: [...c.history, {role: 'user', content: shown.slice(0, 4000)}, {role: 'assistant', content: data.reply.slice(0, 4000)}],
         turns: [...c.turns, {role: 'bot', data}],
