@@ -32,13 +32,16 @@ export const COPY_TEXT='(Làm giống ảnh mẫu)';
 const COPY_KEEP='the same overall shape, band profile, width, proportions, pattern, openwork, twists and motifs';
 const COPY_TAIL='Single-material metal ring in polished 925 sterling silver. Bare metal only: remove every gemstone, no stone settings, no prongs, no empty bezels or holes. '
  +'One complete ring, clear round finger hole, three-quarter product view, clean continuous geometry, centered, isolated on a plain background. No text, hands, pedestal, box or other objects.';
-function copyPrompt(changes){
+// `motif`: the last reference image is a motif picture ("Hình trên nhẫn"), not a ring to copy.
+function copyPrompt(changes,motif){
  const c=(changes||'').trim().replace(/[.\s]+$/,'');
- return (c?'Recreate the ring shown in the reference image(s), keeping '+COPY_KEEP+', with only this change: '+c.slice(0,250)+'. '
-  :'Recreate exactly the ring shown in the reference image(s): '+COPY_KEEP+'. ')+COPY_TAIL;
+ const which=motif?'the first reference image(s)':'the reference image(s)';
+ const head=c?'Recreate the ring shown in '+which+', keeping '+COPY_KEEP+', with only this change: '+c.slice(0,250)+'. '
+  :'Recreate exactly the ring shown in '+which+': '+COPY_KEEP+'. ';
+ return head+(motif?'The last reference image shows only the motif to add to it, not a ring to copy. ':'')+COPY_TAIL;
 }
 export function buildPrompt(raw){
- if(raw?.copy)return copyPrompt(raw.copyChanges);
+ if(raw?.copy)return copyPrompt(raw.copyChanges,raw.copyMotif);
  const b=cleanBrief(raw),style=find(STYLES,b.style)[2],pct=v=>Math.round(v/b.innerMm*100)+'%';
  const stones=hasStones(b)?'Stones: '+find(LAYOUTS,b.layout)[2].replace('{s}',b.cut+'-cut '+stoneOf(b.stone).prompt)+', about '+b.stoneMm+' mm each, in a neat prong setting. ':'Bare metal only: no gemstones, no stone settings. ';
  const tail='Metal: '+find(FINISHES,b.finish)[2]+' '+find(METALS,b.metal)[3]+'. '+stones

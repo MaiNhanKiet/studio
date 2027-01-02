@@ -126,6 +126,7 @@ export default function ShapeChat({disabled, onApply, onCopy, onPicture, onNewAn
   const [pictures, setPictures] = useState([]); // [{id, url, role}]
   const [dirty, setDirty] = useState(false); // the tray changed since the last message
   const [unusable, setUnusable] = useState({}); // picture id -> reason, from the last answer
+  const [copyPick, setCopyPick] = useState([]); // ids of the "Tham khảo mẫu" pictures to copy ([] = all)
   const fileRef = useRef(null);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -170,6 +171,8 @@ export default function ShapeChat({disabled, onApply, onCopy, onPicture, onNewAn
       setDirty(false);
       // A new answer makes an earlier "Dùng mô tả này" / "Làm giống ảnh mẫu" out of date.
       onNewAnswer?.();
+      setCopyPick((data.copyPictures || []).map(n => sent[n - 1]?.id).filter(Boolean));
+      setChoose(null);
       setUnusable(old => ({...old, ...Object.fromEntries((data.unusablePictures || []).filter(u => sent[u.picture - 1]).map(u => [sent[u.picture - 1].id, u.reason]))}));
       setChat(c => ({
         language: data.language || c.language,
@@ -201,7 +204,21 @@ export default function ShapeChat({disabled, onApply, onCopy, onPicture, onNewAn
   }
   const changeTray = next => { setPictures(next); setDirty(true); };
   function apply(data) { onApply(data); setApplied('text'); }
-  function copy(data) { onCopy?.(data); setApplied('copy'); }
+  // Copying sends the chosen ring pictures, then the motif pictures. With two or more ring pictures
+  // and no choice from the AI, the customer picks first (Meshy would blend different rings).
+  const [choose, setChoose] = useState(null); // the READY data waiting for a picture choice
+  const usablePics = pictures.filter(p => !unusable[p.id]);
+  const models = usablePics.filter(p => p.role !== 'MOTIF');
+  function sendCopy(data, chosen) {
+    onCopy?.(data, {models: chosen.map(p => p.url), motifs: usablePics.filter(p => p.role === 'MOTIF').map(p => p.url)});
+    setApplied('copy'); setChoose(null);
+  }
+  function copy(data) {
+    const picked = models.filter(p => copyPick.includes(p.id));
+    if (picked.length) return sendCopy(data, picked);
+    if (models.length > 1) return setChoose(data);
+    sendCopy(data, models);
+  }
   // Only a ring design to follow can be copied; a motif picture (a logo, an animal) cannot.
   const canCopy = !!onCopy && pictures.some(p => p.role !== 'MOTIF' && !unusable[p.id]);
   const off = disabled || busy;
@@ -215,7 +232,7 @@ export default function ShapeChat({disabled, onApply, onCopy, onPicture, onNewAn
         <span title={health ? 'LightRAG ' + health.lightrag + (health.secretLoaded ? '' : ', thiếu secret') : ''}
           className={cn('h-2 w-2 rounded-full', health === null ? 'bg-stone-300' : healthOk ? 'bg-emerald-500' : 'bg-red-500')}/>
         <Button size="sm" variant="ghost" disabled={busy || !chat.turns.length}
-          onClick={() => { setChat(EMPTY); setPictures([]); setDirty(false); setUnusable({}); setError(''); setApplied(false); }}><RotateCcw size={14}/>Mới</Button>
+          onClick={() => { setChat(EMPTY); setPictures([]); setDirty(false); setUnusable({}); setCopyPick([]); setChoose(null); setError(''); setApplied(false); }}><RotateCcw size={14}/>Mới</Button>
       </div>
     </div>
     <p className="su-help">Chỉ mô tả hình dáng phôi (hình gì, nằm ở đâu, phong cách), hoặc gửi tối đa 3 ảnh mẫu. Chất liệu, đá và kích thước chọn ở bước 4 sau khi có GLB.</p>
@@ -229,6 +246,15 @@ export default function ShapeChat({disabled, onApply, onCopy, onPicture, onNewAn
         : <BotTurn key={i} data={t.data} last={i === lastBot} disabled={off} applied={applied}
             onAnswer={answers => send({answers}, answers.map(a => a.label).join(', '))}
             onCustom={m => send({message: m}, m)} onApply={apply} canCopy={canCopy} onCopy={copy}/>)}
+      {choose && <div className="self-start max-w-full rounded-2xl rounded-bl-md bg-amber-50 px-3 py-2.5 text-sm" role="group" aria-label="Làm theo ảnh nào">
+        <p className="mb-1.5 font-semibold text-ink">Bạn muốn làm giống ảnh mẫu nào?</p>
+        <div className="flex flex-wrap gap-1.5">
+          {pictures.map((p, i) => ({p, i})).filter(({p}) => models.includes(p)).map(({p, i}) =>
+            <button key={p.id} type="button" className="studio-choice flex items-center gap-1.5 !rounded-full !px-2 !py-1 text-xs font-semibold" onClick={() => sendCopy(choose, [p])}>
+              <img src={p.url} alt="" className="h-6 w-6 rounded-full object-cover"/>Ảnh {i + 1}</button>)}
+          <button type="button" className="studio-choice !rounded-full !px-3 !py-1 text-xs font-semibold" onClick={() => sendCopy(choose, models)}>Kết hợp các ảnh</button>
+        </div>
+      </div>}
       {busy && <div className="flex items-center gap-2 self-start text-xs text-stone-500"><Loader2 size={14} className="animate-spin"/>{pictures.length ? 'Đang xem ảnh và phân tích…' : 'Đang phân tích…'}</div>}
     </div>
     {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
