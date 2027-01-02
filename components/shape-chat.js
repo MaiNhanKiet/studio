@@ -87,13 +87,14 @@ function ReadyActions({data, disabled, applied, canCopy, onApply, onCopy}) {
   const useText = <Button key="text" variant={copyFirst ? 'outline' : 'primary'} size="sm" className="w-full" disabled={disabled} onClick={() => onApply(data)}>
     {applied === 'text' ? <><Check size={15}/>Đã dùng mô tả này</> : <><WandSparkles size={15}/>Dùng mô tả này</>}
   </Button>;
-  const copy = canCopy && <Button key="copy" variant={copyFirst ? 'primary' : 'outline'} size="sm" className="w-full" disabled={disabled} onClick={onCopy}>
-    {applied === 'copy' ? <><Check size={15}/>Sẽ làm giống ảnh mẫu</> : <><Copy size={15}/>Làm giống ảnh mẫu</>}
+  const changes = copyFirst && data.copyChanges;
+  const copy = canCopy && <Button key="copy" variant={copyFirst ? 'primary' : 'outline'} size="sm" className="w-full" disabled={disabled} onClick={() => onCopy(data)}>
+    {applied === 'copy' ? <><Check size={15}/>{changes ? 'Giống mẫu + thay đổi' : 'Sẽ làm giống ảnh mẫu'}</> : <><Copy size={15}/>{changes ? 'Giống mẫu + thay đổi' : 'Làm giống ảnh mẫu'}</>}
   </Button>;
   return <div className="mt-3 space-y-1.5">
     {copyFirst ? [copy, useText] : [useText, copy]}
     <p className="su-help pt-0.5">
-      {canCopy && (copyFirst ? 'Bạn muốn làm giống ảnh: ' : '"Làm giống ảnh mẫu": ') + 'gửi ảnh mẫu kèm lời dặn giữ nguyên dáng, chỉ bỏ đá, nền, tay. '}
+      {canCopy && (copyFirst ? 'Bạn muốn làm giống ảnh: ' : '"Làm giống ảnh mẫu": ') + 'gửi ảnh mẫu kèm lời dặn giữ nguyên dáng, chỉ bỏ đá, nền, tay' + (changes ? ', và chỉ đổi đúng phần bạn yêu cầu. ' : '. ')}
       Muốn đổi gì cứ nhắn tiếp, phần "(mặc định)" cũng đổi được.
     </p>
   </div>;
@@ -198,7 +199,7 @@ export default function ShapeChat({disabled, onApply, onCopy, onPicture}) {
   }
   const changeTray = next => { setPictures(next); setDirty(true); };
   function apply(data) { onApply(data); setApplied('text'); }
-  function copy() { onCopy?.(); setApplied('copy'); }
+  function copy(data) { onCopy?.(data); setApplied('copy'); }
   // Only a ring design to follow can be copied; a motif picture (a logo, an animal) cannot.
   const canCopy = !!onCopy && pictures.some(p => p.role !== 'MOTIF' && !unusable[p.id]);
   const off = disabled || busy;

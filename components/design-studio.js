@@ -158,7 +158,7 @@ export default function DesignStudio(){
  function generateConcept(){
   if(!brief.text.trim()){setError('Chat mô tả hình dáng tới khi có "Mẫu phôi nhẫn", rồi bấm "Dùng mô tả này" hoặc "Làm giống ảnh mẫu".');return;}
   // Only the chat's shape: material, stones and sizes are chosen on the GLB (step 4).
-  const b=cleanBrief({...DEFAULT_BRIEF,style:'custom',text:brief.text,copy:!!brief.copy});setBrief(b);
+  const b=cleanBrief({...DEFAULT_BRIEF,style:'custom',text:brief.text,copy:!!brief.copy,copyChanges:brief.copy?brief.copyChanges||'':''});setBrief(b);
   if(b.copy&&!(chatReference?.on&&chatReference.models?.length)){setError('"Làm giống ảnh mẫu" cần ảnh "Tham khảo mẫu" trong chat và ô dùng ảnh tham chiếu đang bật.');return;}// Copying sends only the ring designs to follow; otherwise the motifs first, then the designs.
   const refItems=b.copy?chatReference?.models||[]:chatReference?.items||[];
   const ref=chatReference?.on&&refItems.length?{references:refItems.map(data=>({data}))}:{};create({kind:'concept',model:imageModel,prompt:buildPrompt(b),requestId:crypto.randomUUID(),...ref},imageCost,ref.references?'Tạo ảnh concept từ ảnh mẫu':'Tạo ảnh concept',{brief:b,fromPicture:!!ref.references});
