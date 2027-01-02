@@ -121,7 +121,7 @@ function BotTurn({data, last, disabled, onAnswer, onCustom, onApply, applied, ca
   </div>;
 }
 
-export default function ShapeChat({disabled, onApply, onCopy, onPicture}) {
+export default function ShapeChat({disabled, onApply, onCopy, onPicture, onNewAnswer}) {
   const [chat, setChat] = useState(EMPTY);
   const [pictures, setPictures] = useState([]); // [{id, url, role}]
   const [dirty, setDirty] = useState(false); // the tray changed since the last message
@@ -168,6 +168,8 @@ export default function ShapeChat({disabled, onApply, onCopy, onPicture}) {
         + (res.status === 422 && sent.length ? ' Có thể do ảnh trong khay: bạn thử bỏ ảnh rồi gửi lại.' : ''));
       const data = json.data;
       setDirty(false);
+      // A new answer makes an earlier "Dùng mô tả này" / "Làm giống ảnh mẫu" out of date.
+      onNewAnswer?.();
       setUnusable(old => ({...old, ...Object.fromEntries((data.unusablePictures || []).filter(u => sent[u.picture - 1]).map(u => [sent[u.picture - 1].id, u.reason]))}));
       setChat(c => ({
         language: data.language || c.language,
